@@ -42,6 +42,21 @@ class FakeClient:
     def set_exec_enabled(self, value):
         self.executor.config.set_exec_enabled(value)
 
+    def set_pointer_enabled(self, value):
+        self.executor.config.set_pointer_enabled(value)
+        if value:
+            threading.Thread(target=self._fake_pointer, daemon=True).start()
+
+    def _fake_pointer(self):
+        # Имитация скрипта курсора: индикатор «Агент двигает мышь» на ~3 с.
+        time.sleep(.3)
+        self.emit('pointer', True)
+        self.emit('log', 'Agent controls the pointer: move 640,360; click leftx1 640,360; scroll -3,0')
+        if self.stopped.wait(3):
+            return
+        self.emit('pointer', False)
+        self.emit('log', 'Pointer script finished')
+
     def stop(self):
         self.stopped.set()
 
@@ -107,6 +122,9 @@ def main():
     ap.add_argument('--config')
     a = ap.parse_args()
     cfg = ExecConfig(Path(a.config)) if a.config else None
+    if a.fake:
+        import device_bridge.controller as ctl
+        ctl.pointer_available = lambda: True  # UI-стенд на Linux: показать переключатель курсора
     c = Controller(client_factory=FakeClient if a.fake else __import__('device_bridge.core', fromlist=['BridgeClient']).BridgeClient,
                    exec_config=cfg)
     ThreadingHTTPServer(('127.0.0.1', a.port), make_handler(Api(c))).serve_forever()

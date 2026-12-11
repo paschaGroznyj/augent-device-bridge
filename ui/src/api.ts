@@ -8,6 +8,7 @@ export interface State {
   active: boolean;
   url: string;
   exec: { available: boolean; enabled: boolean; mode: string | null; workspace: string | null; shell: string | null };
+  pointer: { supported: boolean; enabled: boolean; active: boolean };
   log: LogEntry[];
   messages: Message[];
   cursor: number;
@@ -18,6 +19,7 @@ interface PyApi {
   connect(url: string, token: string): Promise<{ ok: boolean; error?: string }>;
   disconnect(): Promise<{ ok: boolean }>;
   set_exec(value: boolean): Promise<{ ok: boolean; enabled: boolean }>;
+  set_pointer(value: boolean): Promise<{ ok: boolean; enabled: boolean }>;
   clear_log(): Promise<{ ok: boolean }>;
 }
 declare global { interface Window { pywebview?: { api: PyApi } } }

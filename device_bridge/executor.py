@@ -11,6 +11,8 @@ Override with the DEVICE_BRIDGE_CONFIG environment variable.
 
 Keys:
 * exec_enabled  - false by default; the desktop toggle writes it.
+* pointer_enabled - false by default; "Управление курсором" toggle. Works only
+                  together with exec_enabled and mode "full" (pointer.py).
 * mode          - "workspace": cwd must be inside workspace_dir;
                   "full": any cwd except blocked paths.
 * workspace_dir - default working folder (created if missing).
@@ -97,6 +99,7 @@ def default_blocked_paths(cfg_dir: Path) -> list[str]:
 def _default_config(cfg_dir: Path) -> dict:
     return {
         'exec_enabled': False,
+        'pointer_enabled': False,
         'mode': 'workspace',
         'workspace_dir': str(default_workspace()),
         'blocked_paths': default_blocked_paths(cfg_dir),
@@ -132,6 +135,8 @@ class ExecConfig:
                 data[key] = raw[key]
         if type(data['exec_enabled']) is not bool:
             data['exec_enabled'] = False
+        if type(data['pointer_enabled']) is not bool:
+            data['pointer_enabled'] = False
         if data['mode'] not in ('workspace', 'full'):
             data['mode'] = 'workspace'
         if data['shell'] not in SHELLS:
@@ -159,6 +164,14 @@ class ExecConfig:
 
     def set_exec_enabled(self, value: bool) -> None:
         self.data['exec_enabled'] = bool(value)
+        self.save()
+
+    @property
+    def pointer_enabled(self) -> bool:
+        return self.data['pointer_enabled']
+
+    def set_pointer_enabled(self, value: bool) -> None:
+        self.data['pointer_enabled'] = bool(value)
         self.save()
 
     @property

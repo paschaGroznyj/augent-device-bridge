@@ -56,6 +56,9 @@ class Api:
     def set_exec(self, value):
         return self._c.set_exec(bool(value))
 
+    def set_pointer(self, value):
+        return self._c.set_pointer(bool(value))
+
     def clear_log(self):
         return self._c.clear_log()
 

@@ -173,3 +173,17 @@ button { font: inherit; color: inherit; }
 /* журнал: если прокручен вниз, верх затухает — видно, что выше есть строки */
 .log.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }
+
+/* управление курсором: подраздел карточки «Команды агента» */
+.sub { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.sub .row { margin-bottom: 6px; }
+.sub__h { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13.5px; font-weight: 600; }
+.sub__h .ic { width: 16px; height: 16px; color: var(--text-secondary); }
+.sub .desc { margin: 0; }
+.sub.is-live .sub__h .ic { color: var(--accent); }
+.live { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; color: var(--accent); font-weight: 600; }
+.live i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: live 1.2s ease-in-out infinite; }
+@keyframes live { 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .live i { animation: none; } }
+.sub .desc code { font-family: var(--font-code); font-size: 12px; white-space: nowrap; padding: 1px 4px;
+  border-radius: 5px; background: var(--surface2); color: var(--text-primary); }

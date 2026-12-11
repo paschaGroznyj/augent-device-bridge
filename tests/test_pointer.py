@@ -1,0 +1,187 @@
+import json
+import threading
+import time
+
+import pytest
+
+from device_bridge import pointer as P
+from device_bridge.core import BridgeClient
+from device_bridge.executor import ExecConfig, Executor
+
+
+class FakeBackend:
+    """Records SendInput-level events; `nudge` simulates the user grabbing the mouse."""
+
+    def __init__(self, screen=(0, 0, 1920, 1080), start=(100, 100)):
+        self._screen, self.xy, self.events = screen, start, []
+        self.nudge_after = None  # number of pos() calls before the user moves the mouse
+        self.calls = 0
+
+    def prepare(self):
+        self.events.append(('prepare',))
+
+    def screen(self):
+        return self._screen
+
+    def pos(self):
+        self.calls += 1
+        if self.nudge_after is not None and self.calls > self.nudge_after:
+            self.xy = (self.xy[0] + 50, self.xy[1])
+            self.nudge_after = None
+        return self.xy
+
+    def set_pos(self, x, y):
+        self.xy = (x, y)
+        self.events.append(('move', x, y))
+
+    def button(self, b, down):
+        self.events.append(('down' if down else 'up', b))
+
+    def wheel(self, dy, dx):
+        self.events.append(('wheel', dy, dx))
+
+
+def run(actions, backend=None):
+    b = backend or FakeBackend()
+    return P.Pointer(backend=b, sleep=lambda s: None).run(actions), b
+
+
+def test_click_double_scroll_and_result():
+    out, b = run([{'op': 'click', 'x': 500, 'y': 300},
+                  {'op': 'click', 'button': 'right', 'count': 2},
+                  {'op': 'scroll', 'dy': -2}])
+    assert out == {'x': 500, 'y': 300, 'steps': 3,
+                   'screen': {'left': 0, 'top': 0, 'width': 1920, 'height': 1080}}
+    assert [e for e in b.events if e[0] != 'prepare'] == [
+        ('move', 500, 300), ('down', 'left'), ('up', 'left'),
+        ('down', 'right'), ('up', 'right'), ('down', 'right'), ('up', 'right'),
+        ('wheel', -1, 0), ('wheel', -1, 0)]
+
+
+def test_smooth_move_interpolates_and_ends_on_target():
+    out, b = run([{'op': 'move', 'x': 1100, 'y': 600, 'duration_ms': 200}])
+    moves = [e for e in b.events if e[0] == 'move']
+    assert len(moves) == 20 and moves[-1] == ('move', 1100, 600)
+    assert out['x'] == 1100
+
+
+def test_drag_releases_button_when_user_takes_over():
+    b = FakeBackend()
+    b.nudge_after = 4
+    with pytest.raises(P.Takeover) as e:
+        run([{'op': 'down', 'x': 200, 'y': 200},
+             {'op': 'move', 'x': 900, 'y': 500, 'duration_ms': 500}], b)
+    assert e.value.steps_done == 1
+    assert b.events[-1] == ('up', 'left')  # кнопка не осталась зажатой
+
+
+def test_cancel_stops_wait():
+    b = FakeBackend()
+    ptr = P.Pointer(backend=b, sleep=lambda s: time.sleep(0.001))
+    threading.Timer(0.02, ptr.cancel).start()
+    with pytest.raises(P.Cancelled):
+        ptr.run([{'op': 'wait', 'ms': 5000}])
+
+
+def test_outside_screen_rejected_before_any_input():
+    b = FakeBackend(screen=(-1920, 0, 3840, 1080))
+    run([{'op': 'move', 'x': -1900, 'y': 10}], b)  # второй монитор слева — ок
+    b2 = FakeBackend()
+    with pytest.raises(P.PointerError, match='outside'):
+        run([{'op': 'click', 'x': 1920, 'y': 10}], b2)
+    assert not [e for e in b2.events if e[0] != 'prepare']
+
+
+@pytest.mark.parametrize('bad', [
+    [], 'click', [{'op': 'type', 'text': 'x'}], [{'op': 'click', 'x': 1}],
+    [{'op': 'click', 'button': 'x1'}], [{'op': 'move', 'x': 1.5, 'y': 2}],
+    [{'op': 'move', 'x': True, 'y': 2}], [{'op': 'scroll'}], [{'op': 'click', 'cmd': 'rm'}],
+    [{'op': 'wait', 'ms': 5000}] * 7, [{'op': 'position'}] * 51,
+])
+def test_validation_rejects(bad):
+    with pytest.raises(P.PointerError):
+        P.validate(bad)
+
+
+def test_one_script_at_a_time():
+    b = FakeBackend()
+    gate = threading.Event()
+    ptr = P.Pointer(backend=b, sleep=lambda s: gate.wait(1))
+    t = threading.Thread(target=lambda: pytest.raises(P.Cancelled, ptr.run, [{'op': 'wait', 'ms': 100}]))
+    t.start()
+    time.sleep(0.05)
+    with pytest.raises(P.PointerError, match='Another'):
+        ptr.run([{'op': 'position'}])
+    ptr.cancel(); gate.set(); t.join(2)
+
+
+# ── core: capability и двойная проверка перед запуском ──────────────────
+class WS:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, data):
+        self.sent.append(json.loads(data))
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(P, 'pointer_available', lambda: True)
+    cfg = ExecConfig(tmp_path / 'config.json')
+    c = BridgeClient('https://example.org', 'x' * 32, executor=Executor(cfg))
+    c._pointer = P.Pointer(backend=FakeBackend(), sleep=lambda s: None)
+    return c, cfg
+
+
+def test_capability_needs_exec_pointer_and_full(client):
+    c, cfg = client
+    assert 'pointer' not in c.capabilities()
+    cfg.set_exec_enabled(True); cfg.set_pointer_enabled(True)
+    assert 'pointer' not in c.capabilities()  # mode=workspace
+    cfg.data['mode'] = 'full'
+    assert 'pointer' in c.capabilities()
+    cfg.set_exec_enabled(False)
+    assert 'pointer' not in c.capabilities()
+
+
+def _job(c, ws, actions):
+    events = []
+    c._callback = lambda k, m: events.append((k, m))
+    c._start_pointer(ws, 'sess', 'job', {'actions': actions})
+    for _ in range(200):
+        if ws.sent:
+            break
+        time.sleep(0.01)
+    return ws.sent[0], events
+
+
+def test_job_refused_when_off_even_if_server_sends_it(client):
+    c, cfg = client
+    res, _ = _job(c, WS(), [{'op': 'click', 'x': 1, 'y': 1}])
+    assert res['status'] == 'error' and 'off' in res['output']
+    assert not [e for e in c._pointer.backend.events if e[0] != 'prepare']
+
+
+def test_job_runs_and_is_audited(client):
+    c, cfg = client
+    cfg.data['mode'] = 'full'; cfg.set_exec_enabled(True); cfg.set_pointer_enabled(True)
+    res, events = _job(c, WS(), [{'op': 'click', 'x': 10, 'y': 20}])
+    assert res['status'] == 'ok' and json.loads(res['output'])['x'] == 10
+    assert ('pointer', True) in events and events.count(('pointer', False)) == 1
+    audit = (cfg.path.parent / 'exec-audit.log').read_text(encoding='utf-8')
+    assert 'pointer: click leftx1 10,20' in audit
+
+
+def test_switch_off_cancels_running_script(client):
+    c, cfg = client
+    cfg.data['mode'] = 'full'; cfg.set_exec_enabled(True); cfg.set_pointer_enabled(True)
+    c._pointer = P.Pointer(backend=FakeBackend(), sleep=lambda s: time.sleep(0.002))
+    ws = WS()
+    c._start_pointer(ws, 'sess', 'job', {'actions': [{'op': 'wait', 'ms': 5000}]})
+    time.sleep(0.05)
+    c.set_pointer_enabled(False)
+    for _ in range(200):
+        if ws.sent:
+            break
+        time.sleep(0.01)
+    assert ws.sent[0]['status'] == 'error' and 'switched off' in ws.sent[0]['output']

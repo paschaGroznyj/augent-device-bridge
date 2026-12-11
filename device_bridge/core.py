@@ -1,7 +1,8 @@
-"""Outbound Device Bridge client: ping, plain-text notify and opt-in shell exec.
+"""Outbound Device Bridge client: ping, plain-text notify, opt-in shell exec,
+files, screenshots and pointer control.
 
 exec runs only when the local config enables it (desktop toggle); the policy
-lives in executor.py, never on the server."""
+lives in executor.py / pointer.py, never on the server."""
 from __future__ import annotations
 
 import json
@@ -99,6 +100,29 @@ class BridgeClient:
         self._executor = executor
         self._send_lock = threading.Lock()
         self._live = None  # (ws, session) while online
+        self._pointer = None
+
+    def pointer_allowed(self) -> bool:
+        """Checked when announcing and again before every pointer job."""
+        if self._executor is None:
+            return False
+        cfg = self._executor.config
+        if not (cfg.exec_enabled and cfg.pointer_enabled and cfg.data['mode'] == 'full'):
+            return False
+        if __package__:
+            from .pointer import pointer_available
+        else:
+            from pointer import pointer_available
+        return pointer_available()
+
+    def _pointer_runner(self):
+        if self._pointer is None:
+            if __package__:
+                from .pointer import Pointer
+            else:
+                from pointer import Pointer
+            self._pointer = Pointer()
+        return self._pointer
 
     def capabilities(self):
         caps = ['ping', 'notify']
@@ -110,6 +134,8 @@ class BridgeClient:
                 from transfers import screenshot_available
             if self._executor.config.data['mode'] == 'full' and screenshot_available():
                 caps.append('screenshot')
+            if self.pointer_allowed():
+                caps.append('pointer')
         return caps
 
     def set_exec_enabled(self, value: bool):
@@ -117,6 +143,20 @@ class BridgeClient:
         if self._executor is None:
             return
         self._executor.config.set_exec_enabled(value)
+        if not value and self._pointer is not None:
+            self._pointer.cancel()
+        self._announce()
+
+    def set_pointer_enabled(self, value: bool):
+        """Persist the pointer toggle; switching off cancels a running script."""
+        if self._executor is None:
+            return
+        self._executor.config.set_pointer_enabled(value)
+        if not value and self._pointer is not None:
+            self._pointer.cancel()
+        self._announce()
+
+    def _announce(self):
         live = self._live
         if live:
             try:
@@ -131,6 +171,8 @@ class BridgeClient:
 
     def stop(self):
         self._stop.set()
+        if self._pointer is not None:
+            self._pointer.cancel()
         with self._lock:
             ws = self._socket
         if ws:
@@ -193,7 +235,7 @@ class BridgeClient:
                         or not math.isfinite(deadline)):
                     raise ProtocolError()
                 if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
-                        or not 0 < timeout <= (300 if msg.get('operation') in ('exec', 'file_download', 'file_upload', 'screenshot') else 30)):
+                        or not 0 < timeout <= (300 if msg.get('operation') in ('exec', 'file_download', 'file_upload', 'screenshot', 'pointer') else 30)):
                     raise ProtocolError()
                 if job in seen:
                     continue
@@ -208,6 +250,9 @@ class BridgeClient:
                     continue
                 if operation in ('file_download', 'file_upload', 'screenshot') and not expired and self._executor is not None:
                     self._start_file(ws, session, job, msg)
+                    continue
+                if operation == 'pointer' and not expired and self._executor is not None:
+                    self._start_pointer(ws, session, job, msg)
                     continue
                 status, output = 'error', 'Unsupported operation'
                 if expired:
@@ -255,6 +300,45 @@ class BridgeClient:
                 pass
             self._emit('log', 'File operation finished')
         threading.Thread(target=work, name='bridge-files', daemon=True).start()
+
+    def _start_pointer(self, ws, session, job, msg):
+        def work():
+            if __package__:
+                from .pointer import PointerError, summary, validate
+            else:
+                from pointer import PointerError, summary, validate
+            text, status = 'invalid script', 'refused'
+            try:
+                if not self.pointer_allowed():
+                    raise PointerError('Pointer control is off on the device')
+                steps = validate(msg.get('actions'))
+                text = summary(steps)
+                self._emit('pointer', True)
+                self._emit('log', 'Agent controls the pointer: ' + text)
+                out = self._pointer_runner().run(steps)
+                status = 'ok'
+                result = {'status': 'ok', 'output': json.dumps(out), 'exit_code': 0}
+            except PointerError as exc:
+                status = 'stopped' if exc.steps_done else 'refused'
+                result = {'status': 'error', 'output': str(exc), 'exit_code': 1}
+                self._emit('log', 'Pointer script stopped: ' + str(exc))
+            except Exception as exc:
+                status = 'error'
+                self._emit('log', 'Pointer script crashed: ' + type(exc).__name__)
+                result = {'status': 'error', 'output': 'Pointer control failed on the device', 'exit_code': 1}
+            finally:
+                self._emit('pointer', False)
+            try:
+                self._executor._audit('pointer: ' + text, None, status, result['output'][:300])
+            except Exception:
+                pass
+            try:
+                self._send(ws, {'type': 'result', 'job_id': job, 'session_id': session, **result})
+            except Exception:
+                return
+            if status == 'ok':
+                self._emit('log', 'Pointer script finished')
+        threading.Thread(target=work, name='bridge-pointer', daemon=True).start()
 
     def _start_exec(self, ws, session, job, msg):
         # Runs in a worker thread so heartbeat pongs keep flowing.
