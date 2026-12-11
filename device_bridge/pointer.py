@@ -28,6 +28,7 @@ MAX_TOTAL_MS = 30000
 MAX_SCROLL = 50          # wheel notches per step
 MAX_COORD = 100000
 TAKEOVER_PX = 4
+TRAIL = 4                # recent interpolation points the OS cursor may lag behind
 STEP_MS = 10             # interpolation tick for smooth moves
 BUTTONS = ('left', 'right', 'middle')
 KEYS = {
@@ -225,6 +226,19 @@ def pointer_available() -> bool:
     return default_backend() is not None
 
 
+def _near_path(x, y, pts) -> float:
+    """Distance from (x, y) to the polyline through pts."""
+    if not pts:
+        return math.inf
+    best = math.hypot(x - pts[0][0], y - pts[0][1])
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        dx, dy = bx - ax, by - ay
+        ln = dx * dx + dy * dy
+        t = 0.0 if ln == 0 else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / ln))
+        best = min(best, math.hypot(x - (ax + t * dx), y - (ay + t * dy)))
+    return best
+
+
 # ── runner ───────────────────────────────────────────────────────────────
 class Pointer:
     def __init__(self, backend=None, sleep=time.sleep):
@@ -233,6 +247,7 @@ class Pointer:
         self._busy = threading.Lock()
         self._cancel = threading.Event()
         self._expected = (0, 0)
+        self._trail = []         # recent points of the current move, oldest first
 
     @property
     def backend(self):
@@ -255,6 +270,7 @@ class Pointer:
             b.prepare()
             left, top, width, height = b.screen()
             self._expected = b.pos()
+            self._trail = [self._expected]
             for step in steps:
                 self._check()
                 op = step['op']
@@ -314,8 +330,14 @@ class Pointer:
             raise Cancelled('Pointer control was switched off on the device')
         x, y = self.backend.pos()
         ex, ey = self._expected
-        if math.hypot(x - ex, y - ey) > TAKEOVER_PX:
-            raise Takeover('The user moved the mouse: pointer script stopped')
+        if math.hypot(x - ex, y - ey) <= TAKEOVER_PX:
+            self._trail = [self._expected]
+            return
+        # GetCursorPos can lag a tick or two behind SetCursorPos during a fast
+        # smooth move; a point on the path just travelled is not the user.
+        if _near_path(x, y, self._trail) <= TAKEOVER_PX:
+            return
+        raise Takeover('The user moved the mouse: pointer script stopped')
 
     def _move(self, x, y, duration_ms):
         b = self.backend
@@ -333,6 +355,7 @@ class Pointer:
             # Points are inside the virtual screen, so Windows does not clamp;
             # a ClipCursor mismatch only causes a safe false "takeover".
             self._expected = (nx, ny)
+            self._trail = (self._trail + [(nx, ny)])[-TRAIL:]
 
     def _wait(self, ms):
         left = ms

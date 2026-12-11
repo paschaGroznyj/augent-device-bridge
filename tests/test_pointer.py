@@ -185,3 +185,37 @@ def test_switch_off_cancels_running_script(client):
             break
         time.sleep(0.01)
     assert ws.sent[0]['status'] == 'error' and 'switched off' in ws.sent[0]['output']
+
+
+class LaggyBackend(FakeBackend):
+    """GetCursorPos отстаёт от SetCursorPos на `lag` тиков, как на реальном Windows."""
+
+    def __init__(self, lag=1, **kw):
+        super().__init__(**kw)
+        self.lag, self.hist = lag, [self.xy]
+
+    def pos(self):
+        self.calls += 1
+        if self.nudge_after is not None and self.calls > self.nudge_after:
+            self.hist.append((self.hist[-1][0] + 50, self.hist[-1][1] - 40))
+            self.nudge_after = None
+        return self.hist[max(0, len(self.hist) - 1 - self.lag)]
+
+    def set_pos(self, x, y):
+        self.hist.append((x, y))
+        self.events.append(('move', x, y))
+
+
+@pytest.mark.parametrize('lag', [1, 2])
+def test_fast_smooth_move_with_lagging_cursor_is_not_takeover(lag):
+    b = LaggyBackend(lag=lag, start=(1925, 1177), screen=(0, 0, 2880, 1800))
+    out, _ = run([{'op': 'move', 'x': 1440, 'y': 900, 'duration_ms': 600},
+                  {'op': 'wait', 'ms': 100}], b)
+    assert out['steps'] == 2
+
+
+def test_user_move_off_path_still_aborts_with_lag():
+    b = LaggyBackend(lag=1)
+    b.nudge_after = 10
+    with pytest.raises(P.Takeover):
+        run([{'op': 'move', 'x': 900, 'y': 500, 'duration_ms': 500}], b)

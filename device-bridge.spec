@@ -2,7 +2,7 @@
 # pyinstaller device-bridge.spec  ->  dist/DeviceBridge/DeviceBridge.exe
 a = Analysis(['device_bridge/__main__.py'], pathex=['.'],
              datas=[('device_bridge/web', 'web')],
-             hiddenimports=['webview.platforms.edgechromium', 'clr_loader', 'pythonnet'])
+             hiddenimports=['webview.platforms.edgechromium', 'clr_loader', 'pythonnet', 'PIL.ImageGrab'])
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='DeviceBridge', console=False,
           upx=False, version=None, icon=None)
