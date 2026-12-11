@@ -1,0 +1,27 @@
+name: build-windows
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: UI
+        working-directory: ui
+        run: npm ci && npm run build
+      - name: Python deps
+        run: pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q tests
+      - name: Exe
+        run: pyinstaller --noconfirm device-bridge.spec
+      - name: Zip
+        run: Compress-Archive -Path dist/DeviceBridge/* -DestinationPath DeviceBridge-win64.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: DeviceBridge-win64, path: DeviceBridge-win64.zip }
