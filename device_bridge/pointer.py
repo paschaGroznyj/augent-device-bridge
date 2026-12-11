@@ -45,13 +45,13 @@ MAX_TITLE = 128
 BUTTONS = ('left', 'right', 'middle')
 KEYS = {
     'move': {'x', 'y', 'duration_ms'},
-    'click': {'x', 'y', 'button', 'count'},
+    'click': {'x', 'y', 'button', 'count', 'mods'},
     'down': {'x', 'y', 'button'},
     'up': {'x', 'y', 'button'},
-    'scroll': {'x', 'y', 'dy', 'dx'},
+    'scroll': {'x', 'y', 'dy', 'dx', 'mods'},
     'wait': {'ms'},
     'position': set(),
-    'drag': {'points', 'button', 'duration_ms', 'smooth'},
+    'drag': {'points', 'button', 'duration_ms', 'smooth', 'mods'},
     'focus': {'title'},
     'key': {'keys', 'count'},
     'type': {'text'},
@@ -72,6 +72,15 @@ NAMED_KEYS = {
     'left': (0x25, True), 'up': (0x26, True), 'right': (0x27, True), 'down': (0x28, True),
     'apps': (0x5D, True), 'menu': (0x5D, True), 'printscreen': (0x2C, True),
     'plus': (0xBB, False), 'minus': (0xBD, False), 'comma': (0xBC, False), 'period': (0xBE, False),
+}
+# X11 / xdotool names (what computer-use models are trained on) -> ours.
+ALIASES = {
+    'page_up': 'pageup', 'prior': 'pageup', 'pgup': 'pageup',
+    'page_down': 'pagedown', 'next': 'pagedown', 'pgdn': 'pagedown',
+    'kp_enter': 'enter', 'print': 'printscreen', 'equal': 'plus', 'cmd': 'win',
+    'super': 'win', 'super_l': 'win', 'super_r': 'win', 'meta': 'win',
+    'control_l': 'ctrl', 'control_r': 'ctrl', 'ctrl_l': 'ctrl', 'ctrl_r': 'ctrl',
+    'shift_l': 'shift', 'shift_r': 'shift', 'alt_l': 'alt', 'alt_r': 'alt',
 }
 for _c in 'abcdefghijklmnopqrstuvwxyz0123456789':
     NAMED_KEYS[_c] = (ord(_c.upper()), False)
@@ -182,6 +191,9 @@ def validate(actions) -> list[dict]:
                 raise PointerError(f'step {i}: title must be 1..{MAX_TITLE} printable characters')
             step['title'] = title.strip()
             total += 300
+        if 'mods' in raw:
+            step['mods'] = parse_mods(raw['mods'], i)
+            total += 2 * int(SETTLE_S * 1000)
         out.append(step)
     if total > MAX_TOTAL_MS:
         raise PointerError(f'script too long: ~{total} ms, limit {MAX_TOTAL_MS}')
@@ -196,6 +208,7 @@ def parse_keys(value, i=0) -> dict:
     if not isinstance(value, str) or not 0 < len(value) <= 40:
         raise PointerError(f'step {i}: keys must be a shortcut like "ctrl+z"')
     parts = [p.strip().casefold() for p in value.split('+')]
+    parts = [ALIASES.get(p, p) for p in parts]
     if any(not p for p in parts):
         raise PointerError(f'step {i}: keys must be a shortcut like "ctrl+z" (use "plus" for +)')
     *mods, main = parts
@@ -217,6 +230,23 @@ def parse_keys(value, i=0) -> dict:
     names = {0x11: 'ctrl', 0x10: 'shift', 0x12: 'alt', 0x5B: 'win'}
     name = '+'.join([names[v] for v in vks] + [names[vk] if main in MODIFIERS else main])
     return {'mods': vks, 'vk': vk, 'ext': ext, 'name': name}
+
+
+def parse_mods(value, i=0) -> dict:
+    """'ctrl+shift' -> {'vks': [0x11, 0x10], 'name': 'ctrl+shift'}: modifiers
+    held for the duration of a click/drag/scroll (Shift+click, Ctrl+drag)."""
+    if not isinstance(value, str) or not 0 < len(value) <= 40:
+        raise PointerError(f'step {i}: mods must be like "shift" or "ctrl+shift"')
+    parts = [ALIASES.get(p.strip().casefold(), p.strip().casefold()) for p in value.split('+')]
+    vks = []
+    for m in parts:
+        if m not in MODIFIERS:
+            raise PointerError(f'step {i}: mods may contain only ctrl, shift, alt, win (got "{m}")')
+        if MODIFIERS[m] in vks:
+            raise PointerError(f'step {i}: modifier "{m}" repeats')
+        vks.append(MODIFIERS[m])
+    names = {0x11: 'ctrl', 0x10: 'shift', 0x12: 'alt', 0x5B: 'win'}
+    return {'vks': vks, 'name': '+'.join(names[v] for v in vks)}
 
 
 def _length(pts) -> float:
@@ -266,6 +296,8 @@ def summary(steps: list[dict]) -> str:
     parts = []
     for s in steps[:8]:
         at = f" {s['x']},{s['y']}" if 'x' in s else ''
+        if 'mods' in s:
+            at = f" {s['mods']['name']}" + at
         if s['op'] == 'click':
             parts.append(f"click {s['button']}x{s['count']}{at}")
         elif s['op'] in ('down', 'up'):
@@ -466,6 +498,11 @@ class WinBackend:
         ev += [(m, sc(m), (E if m == 0x5B else 0) | UP) for m in reversed(mods)]
         self._send_keys(ev)
 
+    def modifier(self, vk, down):
+        """Press or release one modifier (Ctrl/Shift/Alt/Win) on its own."""
+        flags = (0x0001 if vk == 0x5B else 0) | (0 if down else 0x0002)
+        self._send_keys([(vk, self._u.MapVirtualKeyW(vk, 0) & 0xFF, flags)])
+
     def type_char(self, ch):
         """One character as KEYEVENTF_UNICODE: independent of the keyboard
         layout (Cyrillic, emoji). Newline and tab go as real Enter/Tab."""
@@ -563,6 +600,7 @@ class Pointer:
         self._trail = []         # recent points of the current move, oldest first
         self._trail_len = TRAIL
         self._moved = False      # cursor moved since the last button event
+        self._held_mods = []     # modifiers we pressed for a click/drag/scroll
 
     @property
     def backend(self):
@@ -580,6 +618,7 @@ class Pointer:
             raise PointerError('Another pointer script is running')
         self._cancel.clear()
         held: list[str] = []
+        self._held_mods = []
         done = 0
         try:
             b.prepare()
@@ -601,6 +640,8 @@ class Pointer:
                     # some apps hit-test the press at the previous position.
                     self._sleep(SETTLE_S)
                     self._moved = False
+                if op in ('click', 'scroll') and 'mods' in step:
+                    self._mods_down(step['mods'])
                 if op == 'click':
                     for n in range(step['count']):
                         if n:
@@ -639,6 +680,7 @@ class Pointer:
                     self._keys(step)
                 elif op == 'type':
                     self._type(step['text'])
+                self._mods_up()
                 done += 1
             x, y = b.pos()
             out = {'x': x, 'y': y, 'steps': done,
@@ -660,6 +702,11 @@ class Pointer:
                     b.button(button, False)
                 except Exception:
                     pass
+            # after the buttons: a Shift+drag must end as Shift+release
+            try:
+                self._mods_up()
+            except Exception:
+                pass
             self._busy.release()
 
     def _check(self):
@@ -706,6 +753,8 @@ class Pointer:
         self._move(*pts[0], 0)
         self._sleep(SETTLE_S)
         self._check()
+        if 'mods' in step:
+            self._mods_down(step['mods'])
         held.append(step['button'])
         b.button(step['button'], True)
         self._sleep(SETTLE_S)
@@ -748,6 +797,18 @@ class Pointer:
             # The user holds Ctrl/Alt/Shift/Win: our keys would combine with it.
             raise Takeover('The user is holding a modifier key: keyboard step stopped')
         return fn
+
+    def _mods_down(self, mods):
+        fn = self._keyboard('modifier')   # refuses if the user holds a modifier
+        for vk in mods['vks']:
+            self._held_mods.append(vk)
+            fn(vk, True)
+        self._sleep(SETTLE_S)             # let the app see the modifier first
+
+    def _mods_up(self):
+        mods, self._held_mods = self._held_mods, []
+        for vk in reversed(mods):
+            self.backend.modifier(vk, False)
 
     def _keys(self, step):
         fn = self._keyboard('hotkey')

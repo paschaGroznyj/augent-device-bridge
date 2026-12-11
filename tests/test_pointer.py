@@ -419,3 +419,86 @@ def test_mouse_moved_during_typing_stops():
     with pytest.raises(P.Takeover):
         run([{'op': 'type', 'text': 'x' * 100}], b)
     assert 0 < len(kb(b.events)) < 100
+
+
+# ── modifiers held during mouse steps, X11 key names ─────────────────────
+class ModBackend(KeyBackend):
+    def modifier(self, vk, down):
+        self.events.append(('mod', vk, down))
+
+    def button(self, b, down):
+        self.events.append(('button', b, down))
+
+
+def mb(events):
+    return [e for e in events if e[0] in ('mod', 'button', 'wheel')]
+
+
+def test_shift_click_wraps_press():
+    b = ModBackend()
+    out, _ = run([{'op': 'click', 'x': 50, 'y': 60, 'mods': 'Shift'}], b)
+    assert out['steps'] == 1
+    assert mb(b.events) == [('mod', 0x10, True), ('button', 'left', True),
+                            ('button', 'left', False), ('mod', 0x10, False)]
+
+
+def test_ctrl_shift_drag_releases_button_before_mods_in_reverse():
+    b = ModBackend()
+    run([{'op': 'drag', 'points': [[10, 10], [200, 10]], 'mods': 'ctrl+shift'}], b)
+    ev = mb(b.events)
+    assert ev[:3] == [('mod', 0x11, True), ('mod', 0x10, True), ('button', 'left', True)]
+    assert ev[-3:] == [('button', 'left', False), ('mod', 0x10, False), ('mod', 0x11, False)]
+
+
+def test_ctrl_scroll():
+    b = ModBackend()
+    run([{'op': 'scroll', 'x': 300, 'y': 300, 'dy': -2, 'mods': 'ctrl'}], b)
+    ev = [e[:2] if e[0] == 'wheel' else e for e in mb(b.events)]
+    assert ev[0] == ('mod', 0x11, True) and ev[-1] == ('mod', 0x11, False)
+    assert sum(1 for e in b.events if e[0] == 'wheel') == 2
+
+
+def test_mods_released_on_takeover_mid_drag():
+    b = ModBackend()
+    b.nudge_after = 20
+    with pytest.raises(P.Takeover):
+        run([{'op': 'drag', 'points': [[10, 10], [900, 10]], 'mods': 'shift'}], b)
+    ev = mb(b.events)
+    assert ev[-2:] == [('button', 'left', False), ('mod', 0x10, False)]
+
+
+def test_mods_refused_when_user_holds_modifier():
+    b = ModBackend()
+    b.held = [0x12]
+    with pytest.raises(P.Takeover):
+        run([{'op': 'click', 'x': 5, 'y': 5, 'mods': 'shift'}], b)
+    assert mb(b.events) == []
+
+
+def test_mods_not_supported_backend():
+    with pytest.raises(P.PointerError, match='Keyboard'):
+        run([{'op': 'click', 'x': 5, 'y': 5, 'mods': 'shift'}])
+
+
+@pytest.mark.parametrize('bad', [
+    {'op': 'click', 'x': 1, 'y': 1, 'mods': 'shift+z'}, {'op': 'click', 'x': 1, 'y': 1, 'mods': ''},
+    {'op': 'click', 'x': 1, 'y': 1, 'mods': 'ctrl+ctrl'}, {'op': 'scroll', 'dy': 1, 'mods': 5},
+    {'op': 'move', 'x': 1, 'y': 1, 'mods': 'shift'}, {'op': 'down', 'x': 1, 'y': 1, 'mods': 'shift'},
+])
+def test_mods_validation(bad):
+    with pytest.raises(P.PointerError):
+        P.validate([bad])
+
+
+def test_summary_shows_mods():
+    s = P.summary(P.validate([{'op': 'click', 'x': 1, 'y': 2, 'mods': 'shift'}]))
+    assert s == 'click leftx1 shift 1,2'
+
+
+@pytest.mark.parametrize('keys,name', [
+    ('Return', 'return'), ('Page_Up', 'pageup'), ('Page_Down', 'pagedown'), ('BackSpace', 'backspace'),
+    ('ctrl+shift+Escape', 'ctrl+shift+escape'), ('super+e', 'win+e'), ('Control_L+a', 'ctrl+a'),
+    ('Prior', 'pageup'), ('KP_Enter', 'enter'), ('ctrl+equal', 'ctrl+plus'),
+])
+def test_x11_key_names(keys, name):
+    assert P.parse_keys(keys)['name'] == name
