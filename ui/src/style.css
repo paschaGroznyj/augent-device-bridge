@@ -232,3 +232,46 @@ button { font: inherit; color: inherit; }
 @media (prefers-reduced-motion: reduce) { .live i { animation: none; } }
 .pr .desc code { font-family: var(--font-code); font-size: 12px; white-space: nowrap; padding: 1px 4px;
   border-radius: 5px; background: var(--surface2); color: var(--text-primary); }
+
+/* Разрешения: общий доступ, рабочая папка, отдельные права, защищённые папки */
+.btn--sec { height: 34px; padding: 0 14px; font-size: 13px; background: var(--surface2); border-color: var(--border); }
+.btn--sec:hover:not(:disabled) { background: var(--surface3); }
+.ws .btn--ghost { height: 34px; padding: 0 12px; font-size: 13px; }
+.ws .btn--ghost .ic { width: 15px; height: 15px; }
+.ws { padding: 14px 16px; }
+.ws__row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; }
+.ws__p { display: block; font: 12.5px/1.5 var(--font-code); color: var(--text-primary); overflow-wrap: anywhere; padding-top: 1px; }
+.ws__t .desc { margin: 3px 0 0; }
+.ws__btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-left: 44px; }
+.ws__err { margin: 10px 0 0 44px; }
+/* право недоступно (выключен общий доступ): строка приглушена целиком */
+.pr.is-off .pr__t, .pr.is-off .pr__ic { opacity: .55; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; margin-top: 10px; padding: 3px; border-radius: 10px;
+  background: var(--surface2); border: 1px solid var(--border); }
+.seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--text-secondary); font-size: 12.5px; cursor: pointer; transition: background .15s, color .15s; }
+.seg button:hover:not(:disabled):not([aria-checked="true"]) { color: var(--text-primary); }
+.seg button[aria-checked="true"] { background: color-mix(in srgb, var(--accent) 18%, var(--surface));
+  color: var(--text-primary); font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent); }
+.seg button:disabled { cursor: default; }
+.seg.is-off { opacity: .5; }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.prot summary { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: start;
+  padding: 14px 16px; cursor: pointer; list-style: none; border-radius: var(--r-card); }
+.prot summary::-webkit-details-marker { display: none; }
+.prot summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.prot__t b { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
+.prot__t .desc { display: block; margin: 2px 0 0; }
+.prot__chev { width: 16px; height: 16px; margin-top: 8px; color: var(--text-muted); transition: transform .18s; }
+.prot[open] .prot__chev { transform: rotate(90deg); }
+.prot__l { list-style: none; margin: 0; padding: 0 16px 14px 60px; max-height: 240px; overflow-y: auto;
+  font: 12px/1.7 var(--font-code); color: var(--text-secondary); }
+.prot__l li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 720px) {
+  .ws__btns, .ws__err { padding-left: 0; margin-left: 0; }
+  .prot__l { padding-left: 16px; }
+}
+/* без висячих слов в описаниях; список защищённых целиком */
+#sec-perm .desc, #sec-perm .sec__note { text-wrap: pretty; }
+.prot__l { max-height: none; overflow: visible; padding-bottom: 16px; }
+@media (max-width: 720px) { .prot__l { padding-left: 60px; } }

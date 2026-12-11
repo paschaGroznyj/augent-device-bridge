@@ -171,8 +171,8 @@ class FileTransport:
                 return data
 
     def capture(self):
-        if self.executor.config.data['mode'] != 'full':
-            raise PolicyError('Screenshot requires full mode (private desktop capture)')
+        if not self.executor.config.screen_enabled:
+            raise PolicyError('Screenshots are turned off on this device')
         if not screenshot_available():
             raise PolicyError('Screenshot unavailable: install Pillow and enable a graphical desktop/capture permission')
         from PIL import ImageGrab
@@ -220,6 +220,10 @@ class FileTransport:
             if not acquired:
                 raise PolicyError('Too many commands running on this device')
             operation = msg.get('operation')
+            if operation != 'screenshot' and not self.executor.config.files_enabled:
+                raise PolicyError('File operations are turned off on this device')
+            if operation == 'screenshot' and not self.executor.config.screen_enabled:
+                raise PolicyError('Screenshots are turned off on this device')
             if operation == 'file_download':
                 path = self.destination(msg, identifier)
                 data, header_sha = self.request('GET', identifier, token, timeout)

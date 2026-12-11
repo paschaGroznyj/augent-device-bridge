@@ -16,6 +16,12 @@ const ICON = {
   server: '<rect x="3" y="4" width="18" height="7" rx="2.5"/><rect x="3" y="13" width="18" height="7" rx="2.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   cursor: '<path d="M5 3.5l13.5 6.3-5.6 1.9-1.9 5.6z"/><path d="M13.2 13.2l5.3 5.3"/>',
   shield: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
+  folder: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2 2.5h7.5A2.5 2.5 0 0 1 21 10v6.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 16.5z"/>',
+  file: '<path d="M14 3H7.5A2.5 2.5 0 0 0 5 5.5v13A2.5 2.5 0 0 0 7.5 21h9a2.5 2.5 0 0 0 2.5-2.5V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
+  screen: '<rect x="3" y="4" width="18" height="12.5" rx="2.5"/><path d="M8.5 20.5h7M12 16.5v4"/>',
+  lock: '<rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  ext: '<path d="M14 4h6v6M20 4l-8.5 8.5"/><path d="M18 13.5V18a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4.5"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/>',
 };
 const svg = (p: string, cls = '') =>
@@ -25,7 +31,6 @@ const STATUS: Record<Status, string> = {
   connecting: 'Подключение…', online: 'Онлайн', reconnecting: 'Переподключение…',
   stopped: 'Не подключено', unauthorized: 'Токен не принят', disconnecting: 'Отключение…', closing: 'Закрытие…',
 };
-const MODE: Record<string, string> = { workspace: 'Только рабочая папка', full: 'Полный доступ' };
 
 // Разделы как в профиле chat-app: слева меню, справа открыт один раздел.
 const SECTIONS = [
@@ -75,11 +80,46 @@ app.innerHTML = `
     </section>
     <section class="sec sec--perm" id="sec-perm" data-sec="perm" role="tabpanel" aria-labelledby="tab-perm" hidden>
       <div class="sec__t"><h2 class="sec__h">Разрешения</h2><p class="sec__d">Что агент может делать на этом компьютере</p></div>
-      <div class="pc card--exec">
+      <div class="pc">
         <div class="pr">
+          <span class="pr__ic">${svg(ICON.shield)}</span>
+          <div class="pr__t"><b>Доступ к компьютеру</b><p class="desc" id="ex-d"></p></div>
+          <button type="button" class="sw" id="ex" role="switch" aria-checked="false" aria-label="Доступ агента к компьютеру"><i></i></button>
+        </div>
+      </div>
+      <h3 class="sec__sub">Рабочая папка</h3>
+      <div class="pc ws">
+        <div class="ws__row">
+          <span class="pr__ic">${svg(ICON.folder)}</span>
+          <div class="ws__t"><span class="ws__p" id="ws-p"></span>
+            <p class="desc">Здесь агент запускает команды. Сюда же попадают файлы, если агент не указал другую папку.</p></div>
+        </div>
+        <p class="err ws__err" id="ws-err" role="alert" hidden></p>
+        <div class="ws__btns">
+          <button type="button" class="btn btn--sec" id="ws-pick">Выбрать папку…</button>
+          <button type="button" class="btn btn--ghost" id="ws-open">${svg(ICON.ext)}Открыть</button>
+        </div>
+      </div>
+      <h3 class="sec__sub">Что разрешено</h3>
+      <div class="pc perms" id="perms">
+        <div class="pr" id="cm-box">
           <span class="pr__ic">${svg(ICON.term)}</span>
-          <div class="pr__t"><b>Команды агента</b><p class="desc" id="ex-d">Агент сможет запускать команды и работать с файлами на этом компьютере.</p></div>
-          <button type="button" class="sw" id="ex" role="switch" aria-checked="false" aria-label="Разрешить команды агента"><i></i></button>
+          <div class="pr__t"><b>Команды</b><p class="desc" id="cm-d"></p></div>
+          <button type="button" class="sw" id="cm" role="switch" aria-checked="false" aria-label="Разрешить команды"><i></i></button>
+        </div>
+        <div class="pr" id="fl-box">
+          <span class="pr__ic">${svg(ICON.file)}</span>
+          <div class="pr__t"><b>Файлы</b><p class="desc" id="fl-d"></p>
+            <div class="seg" id="fl-scope" role="radiogroup" aria-label="Какие файлы доступны">
+              <button type="button" role="radio" data-v="all">Все, кроме защищённых</button>
+              <button type="button" role="radio" data-v="workspace">Только рабочая папка</button>
+            </div></div>
+          <button type="button" class="sw" id="fl" role="switch" aria-checked="false" aria-label="Разрешить работу с файлами"><i></i></button>
+        </div>
+        <div class="pr" id="sc-box">
+          <span class="pr__ic">${svg(ICON.screen)}</span>
+          <div class="pr__t"><b>Снимки экрана</b><p class="desc" id="sc-d"></p></div>
+          <button type="button" class="sw" id="sc" role="switch" aria-checked="false" aria-label="Разрешить снимки экрана"><i></i></button>
         </div>
         <div class="pr" id="pt-box">
           <span class="pr__ic">${svg(ICON.cursor)}</span>
@@ -87,9 +127,15 @@ app.innerHTML = `
           <button type="button" class="sw" id="pt" role="switch" aria-checked="false" aria-label="Разрешить агенту управлять курсором"><i></i></button>
         </div>
       </div>
-      <h3 class="sec__sub">Параметры</h3>
-      <div class="pc"><dl class="kv" id="kv"></dl></div>
-      <p class="sec__note">Режим и папка задаются в <code>config.json</code> рядом с программой.</p>
+      <h3 class="sec__sub">Защищённые папки</h3>
+      <div class="pc">
+        <details class="prot" id="prot">
+          <summary><span class="pr__ic">${svg(ICON.lock)}</span><span class="prot__t"><b>Сюда агент не заходит</b>
+            <span class="desc" id="prot-n"></span></span>${svg(ICON.chev, 'prot__chev')}</summary>
+          <ul class="prot__l" id="prot-l"></ul>
+        </details>
+      </div>
+      <p class="sec__note">Проверка путей не заменяет песочницу: программа, которую запустила команда, может выйти за рабочую папку. Для жёсткой границы запускайте клиент под отдельной учётной записью Windows.</p>
     </section>
     <section class="sec sec--fill" id="sec-msgs" data-sec="msgs" role="tabpanel" aria-labelledby="tab-msgs" hidden>
       <div class="sec__t"><h2 class="sec__h">Сообщения от агента</h2><p class="sec__d">Уведомления, которые агент присылает на этот компьютер</p></div>
@@ -106,7 +152,7 @@ app.innerHTML = `
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const url = $<HTMLInputElement>('url'), tok = $<HTMLInputElement>('tok');
 const go = $<HTMLButtonElement>('go'), ex = $<HTMLButtonElement>('ex'), err = $('err');
-const pt = $<HTMLButtonElement>('pt');
+const pt = $<HTMLButtonElement>('pt'), cm = $<HTMLButtonElement>('cm'), fl = $<HTMLButtonElement>('fl'), sc = $<HTMLButtonElement>('sc');
 const logEl = $('log'), msgsEl = $('msgs');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const hm = (ts: number) => new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -178,41 +224,94 @@ function render(s: State) {
   tok.placeholder = busy ? 'Подключено, токен скрыт' : 'Вставьте токен (Ctrl+V)';
   syncTok();
   go.disabled = s.status === 'disconnecting' || s.status === 'closing';
-  const e = s.exec;
-  ex.disabled = !e.available;
-  ex.setAttribute('aria-checked', String(e.enabled));
-  $('ex-d').textContent = !e.available ? 'Файл настроек не загрузился: команды недоступны.'
-    : e.enabled ? 'Разрешено. Агент может запускать команды и работать с файлами на этом компьютере.'
-    : 'Выключено. Агент может только проверять связь и присылать сообщения.';
-  $('kv').innerHTML = e.available ? `
-    <dt>Доступ</dt><dd>${esc(MODE[e.mode || ''] || e.mode || '—')}</dd>
-    <dt>Папка</dt><dd class="mono" title="${esc(e.workspace || '')}">${esc(midPath(e.workspace || '—'))}</dd>
-    <dt>Оболочка</dt><dd class="mono">${esc(e.shell || '—')}</dd>` : '';
-  renderPointer(s);
+  renderPerms(s);
   if (s.status !== prevStatus && s.status === 'unauthorized') { showTab('conn'); showErr('Сервер не принял токен: он истёк, отозван или уже используется. Получите новый.'); }
   prevStatus = s.status;
 }
 
-// Курсор работает только поверх «Команд агента» и полного доступа: иначе
-// переключатель неактивен и объясняет, чего не хватает.
-function renderPointer(s: State) {
-  const p = s.pointer, e = s.exec;
-  const blocked = !p.supported ? 'Доступно только в Windows.'
-    : !e.available ? 'Файл настроек не загрузился.'
-    : !e.enabled ? 'Сначала включите «Команды агента».'
-    : e.mode !== 'full' ? 'Нужен полный доступ: в <code>config.json</code> укажите <code>"mode": "full"</code>.'
-    : '';
-  const on = p.enabled && !blocked;
-  pt.disabled = !p.supported || !e.available || !e.enabled || e.mode !== 'full';
-  pt.setAttribute('aria-checked', String(on));
-  const box = $('pt-box');
-  box.classList.toggle('is-live', on && p.active);
-  $('nav-live').hidden = !(on && p.active);
-  // blocked содержит только наши литералы (с <code>), без данных от сервера.
-  $('pt-d').innerHTML = blocked
-    || (on && p.active ? '<b class="live"><i></i>Агент двигает мышь</b>Двиньте мышь, чтобы остановить агента.'
-    : on ? 'Разрешено. Агент может двигать мышь, нажимать и\u00a0прокручивать. Двиньте мышь, чтобы остановить агента.'
-    : 'Выключено. Агент не\u00a0трогает мышь.');
+// Переключатель строки: неактивен, если выключен общий доступ или функция
+// недоступна на этой системе; включённым показываем только то, что работает.
+function setSw(sw: HTMLButtonElement, stored: boolean, usable: boolean) {
+  sw.disabled = !usable;
+  sw.setAttribute('aria-checked', String(stored && usable));
+  sw.closest('.pr')!.classList.toggle('is-off', !usable);
+}
+
+function renderPerms(s: State) {
+  const e = s.exec, p = s.pointer;
+  const master = e.available && e.enabled;
+  ex.disabled = !e.available;
+  ex.setAttribute('aria-checked', String(master));
+  const can = {
+    cm: master && e.commands,
+    fl: master && e.files,
+    sc: master && e.screen && e.screen_supported,
+    pt: master && p.enabled && p.supported,
+  };
+  // Итог одной фразой: что агент может прямо сейчас.
+  const list = [
+    can.cm && 'запускать команды в рабочей папке',
+    can.fl && (e.files_scope === 'all' ? 'забирать и класть файлы, кроме защищённых' : 'забирать и класть файлы только в рабочей папке'),
+    can.sc && 'делать снимки экрана',
+    can.pt && 'управлять мышью',
+  ].filter(Boolean) as string[];
+  $('ex-d').textContent = !e.available ? 'Настройки не загрузились: доступ недоступен.'
+    : !master ? 'Выключено. Агент может только проверять связь и присылать сообщения.'
+    : list.length ? 'Агент может ' + joinRu(list) + '.' : 'Включено, но ниже ничего не разрешено.';
+
+  const ws = e.workspace || '—';
+  const wp = $('ws-p'); wp.textContent = ws; wp.title = ws;
+  $<HTMLButtonElement>('ws-pick').disabled = $<HTMLButtonElement>('ws-open').disabled = !e.available;
+
+  setSw(cm, e.commands, master);
+  const sh = ({ powershell: 'PowerShell', pwsh: 'PowerShell', cmd: 'cmd', bash: 'Bash', sh: 'sh' } as Record<string, string>)[e.shell || ''] || 'Оболочка';
+  $('cm-d').textContent = 'Агент может запускать команды ' + sh + ' в рабочей папке. Команду с путём за её пределами клиент отклонит. Не дольше '
+    + (e.max_timeout || 120) + '\u00a0секунд на команду.';
+
+  setSw(fl, e.files, master);
+  $('fl-d').textContent = (e.files_scope === 'all'
+    ? 'Агент может забрать любой файл с компьютера или положить новый, кроме защищённых папок.'
+    : 'Агент может забрать или положить файл только в рабочей папке.') + ' До\u00a010 МБ, существующие файлы не перезаписываются.';
+  const seg = $('fl-scope');
+  seg.classList.toggle('is-off', !master || !e.files);
+  for (const b of seg.querySelectorAll<HTMLButtonElement>('button')) {
+    const on = b.dataset.v === e.files_scope;
+    b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1;
+    b.disabled = !master || !e.files;
+  }
+
+  setSw(sc, e.screen, master && e.screen_supported);
+  $('sc-d').textContent = !e.screen_supported ? 'Недоступно: нет доступа к экрану.'
+    : 'Агент может снять весь экран, чтобы увидеть открытые окна. Снимок уходит на\u00a0сервер AuGent.';
+
+  setSw(pt, p.enabled, master && p.supported);
+  const live = can.pt && p.active;
+  $('pt-box').classList.toggle('is-live', live);
+  $('nav-live').hidden = !live;
+  // только наши литералы, без данных от сервера
+  $('pt-d').innerHTML = !p.supported ? 'Доступно только в Windows.'
+    : live ? '<b class="live"><i></i>Агент двигает мышь</b>Двиньте мышь, чтобы остановить агента.'
+    : 'Агент может двигать мышь, нажимать и\u00a0прокручивать. Двиньте мышь, чтобы остановить агента.'
+      + (master && p.enabled && !can.sc ? ' Без снимков экрана агент действует вслепую.' : '');
+
+  const prot = e.protected || [];
+  $('prot-n').textContent = 'Системные папки, ключи и\u00a0пароли, профили браузеров: ' + prot.length + '\u00a0путей. Сюда не попадут ни команды, ни\u00a0файлы.';
+  const ul = $('prot-l');
+  const sig = prot.join('\n');
+  if (ul.dataset.sig !== sig) {
+    ul.dataset.sig = sig;
+    ul.innerHTML = prot.map((x) => `<li title="${esc(x)}">${esc(x)}</li>`).join('');
+  }
+}
+
+function joinRu(items: string[]) {
+  return items.length < 2 ? items.join('') : items.slice(0, -1).join(', ') + ' и\u00a0' + items[items.length - 1];
+}
+
+function showWsErr(text: string) {
+  const el = $('ws-err');
+  el.innerHTML = text ? svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>') + '<span>' + esc(text) + '</span>' : '';
+  el.hidden = !text;
 }
 
 function showErr(text: string) {
@@ -223,17 +322,6 @@ function showErr(text: string) {
 
 // Пустое поле: глаз и крестик не нужны.
 function syncTok() { $('tok-w').classList.toggle('has-v', tok.value.length > 0 && !tok.disabled); }
-
-// Обрезка пути по середине: начало диска и конец (папка) видны всегда.
-function midPath(p: string, max = 52) {
-  if (p.length <= max) return p;
-  const sep = p.includes('\\') ? '\\' : '/';
-  const parts = p.split(sep);
-  const tail = parts.slice(-2).join(sep);
-  const head = parts.slice(0, 2).join(sep);
-  const out = head + sep + '…' + sep + tail;
-  return out.length < p.length ? out : '…' + p.slice(-max + 1);
-}
 
 async function boot() {
   const api = await ready();
@@ -277,11 +365,33 @@ async function boot() {
     await api.set_exec(ex.getAttribute('aria-checked') !== 'true');
     tick();
   });
-  pt.addEventListener('click', async () => {
-    if (pt.disabled) return;
-    await api.set_pointer(pt.getAttribute('aria-checked') !== 'true');
+  for (const [sw, name] of [[cm, 'commands'], [fl, 'files'], [sc, 'screen'], [pt, 'pointer']] as const) {
+    sw.addEventListener('click', async () => {
+      if (sw.disabled) return;
+      await api.set_perm(name, sw.getAttribute('aria-checked') !== 'true');
+      tick();
+    });
+  }
+  const seg = $('fl-scope');
+  seg.addEventListener('click', async (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
+    if (!b || b.disabled || b.getAttribute('aria-checked') === 'true') return;
+    await api.set_files_scope(b.dataset.v!);
     tick();
   });
+  seg.addEventListener('keydown', (ev) => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+    ev.preventDefault();
+    const bs = [...seg.querySelectorAll<HTMLButtonElement>('button')];
+    const next = bs[(bs.findIndex((x) => x.getAttribute('aria-checked') === 'true') + 1) % bs.length];
+    next.focus(); next.click();
+  });
+  $('ws-pick').addEventListener('click', async () => {
+    const r = await api.choose_folder();
+    showWsErr(r.ok || r.cancelled ? '' : r.error || 'Не удалось выбрать папку.');
+    tick();
+  });
+  $('ws-open').addEventListener('click', () => { api.open_folder(); });
   $('clr').addEventListener('click', async () => { await api.clear_log(); logEl.innerHTML = ''; });
 
   let inflight = false;

@@ -5,7 +5,9 @@ bridge (window.pywebview.api.*), so other processes cannot drive the client.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -38,8 +40,9 @@ def inline_html() -> str:
 class Api:
     """Exposed to JS. Only JSON-serialisable arguments/results."""
 
-    def __init__(self, controller: Controller):
+    def __init__(self, controller: Controller, picker=None):
         self._c = controller
+        self._picker = picker  # () -> str | None, the native folder dialog
 
     def version(self):
         return __version__
@@ -59,6 +62,35 @@ class Api:
     def set_pointer(self, value):
         return self._c.set_pointer(bool(value))
 
+    def set_perm(self, name, value):
+        return self._c.set_perm(str(name), bool(value))
+
+    def set_files_scope(self, scope):
+        return self._c.set_files_scope(str(scope))
+
+    def choose_folder(self):
+        """Native folder dialog; the path never comes from page script."""
+        if self._picker is None:
+            return {'ok': False, 'error': 'Выбор папки недоступен.'}
+        path = self._picker(self._c.workspace_path())
+        if not path:
+            return {'ok': False, 'cancelled': True}
+        return self._c.set_workspace(path)
+
+    def open_folder(self):
+        path = self._c.workspace_path()
+        if not path or not os.path.isdir(path):
+            return {'ok': False}
+        try:
+            if sys.platform == 'win32':
+                os.startfile(path)  # noqa: S606 — only the configured folder
+            else:
+                subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', path],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return {'ok': False}
+        return {'ok': True}
+
     def clear_log(self):
         return self._c.clear_log()
 
@@ -67,9 +99,16 @@ def main():
     import webview
 
     controller = Controller()
+    holder = {}
+
+    def pick(current):
+        res = holder['w'].create_file_dialog(webview.FOLDER_DIALOG, directory=current or '')
+        return (res[0] if isinstance(res, (list, tuple)) else res) if res else None
+
     window = webview.create_window(
-        'Device Bridge', html=inline_html(), js_api=Api(controller),
+        'Device Bridge', html=inline_html(), js_api=Api(controller, picker=pick),
         width=860, height=780, min_size=(720, 640), background_color='#0d0d0d')
+    holder['w'] = window
     window.events.closing += lambda: controller.close()
     webview.start(private_mode=True, debug='--debug' in sys.argv)
 

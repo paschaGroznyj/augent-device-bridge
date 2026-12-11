@@ -11,15 +11,18 @@ import threading
 import time
 
 from .core import BridgeClient, normalize_url, valid_notification_text
-from .executor import ExecConfig, Executor
+from .executor import ExecConfig, Executor, PolicyError
 from . import i18n
 from .pointer import pointer_available
+from .transfers import screenshot_available
 
 DEFAULT_URL = 'https://augent.uva-advanced.ru'
 MAX_LOG = 300
 MAX_MESSAGES = 20
 MAX_TOKEN = 8192
 CLOSE_TIMEOUT = 4.0
+PERMS = {'commands': 'commands_enabled', 'files': 'files_enabled', 'screen': 'screen_enabled'}
+PERM_LABEL = {'commands': 'Команды', 'files': 'Файлы', 'screen': 'Снимки экрана'}
 STATUSES = ('connecting', 'online', 'reconnecting', 'stopped', 'unauthorized',
             'disconnecting', 'closing')
 
@@ -65,9 +68,16 @@ class Controller:
                 'exec': {
                     'available': cfg is not None,
                     'enabled': bool(cfg and cfg.exec_enabled),
-                    'mode': cfg.data.get('mode') if cfg else None,
+                    # stored toggles; each works only while `enabled` is on
+                    'commands': bool(cfg and cfg.data['commands_enabled']),
+                    'files': bool(cfg and cfg.data['files_enabled']),
+                    'files_scope': cfg.data['files_scope'] if cfg else None,
+                    'screen': bool(cfg and cfg.data['screen_enabled']),
+                    'screen_supported': screenshot_available(),
                     'workspace': str(cfg.workspace) if cfg else None,
                     'shell': self._executor.shell_name() if self._executor else None,
+                    'max_timeout': cfg.data['max_timeout'] if cfg else None,
+                    'protected': [str(p) for p in cfg.blocked] if cfg else [],
                 },
                 'pointer': {
                     # supported: this OS can inject input; enabled: the stored toggle.
@@ -185,7 +195,7 @@ class Controller:
             except Exception:
                 self._add_log('error', 'Не удалось сохранить файл настроек.')
                 return {'ok': False, 'enabled': self._config.exec_enabled}
-            self._add_log('status', 'Команды агента ' + ('разрешены' if value else 'запрещены'))
+            self._add_log('status', 'Доступ к компьютеру ' + ('включён' if value else 'выключен'))
             return {'ok': True, 'enabled': value}
 
     def set_pointer(self, value: bool) -> dict:
@@ -201,6 +211,58 @@ class Controller:
                 return {'ok': False, 'enabled': self._config.pointer_enabled}
             self._add_log('status', 'Управление курсором ' + ('разрешено' if value else 'запрещено'))
             return {'ok': True, 'enabled': value}
+
+    def _refresh_client(self):
+        refresh = getattr(self._client, 'refresh', None) if self._client else None
+        if refresh:
+            refresh()
+
+    def set_perm(self, name: str, value: bool) -> dict:
+        """Toggles inside «Доступ к компьютеру»: commands, files, screen, pointer."""
+        if name == 'pointer':
+            return self.set_pointer(value)
+        key = PERMS.get(name)
+        with self._lock:
+            if self._config is None or key is None:
+                return {'ok': False}
+            try:
+                self._config.set_flag(key, bool(value))
+                self._refresh_client()
+            except Exception:
+                self._add_log('error', 'Не удалось сохранить настройки.')
+                return {'ok': False}
+            self._add_log('status', PERM_LABEL[name] + (': разрешено' if value else ': запрещено'))
+            return {'ok': True}
+
+    def set_files_scope(self, scope: str) -> dict:
+        with self._lock:
+            if self._config is None:
+                return {'ok': False}
+            try:
+                self._config.set_files_scope(scope)
+                self._refresh_client()
+            except Exception:
+                return {'ok': False}
+            self._add_log('status', 'Файлы: ' + ('все, кроме защищённых' if scope == 'all' else 'только рабочая папка'))
+            return {'ok': True}
+
+    def set_workspace(self, path) -> dict:
+        with self._lock:
+            if self._config is None:
+                return {'ok': False, 'error': 'Настройки не загрузились.'}
+            try:
+                real = self._config.set_workspace(path)
+            except PolicyError as exc:
+                return {'ok': False, 'error': str(exc)}
+            except OSError:
+                self._add_log('error', 'Не удалось сохранить настройки.')
+                return {'ok': False, 'error': 'Не удалось сохранить настройки.'}
+            self._refresh_client()
+            self._add_log('status', 'Рабочая папка: ' + str(real))
+            return {'ok': True, 'workspace': str(real)}
+
+    def workspace_path(self):
+        return str(self._config.workspace) if self._config else None
 
     def clear_log(self) -> dict:
         with self._lock:

@@ -133,12 +133,12 @@ def client(tmp_path, monkeypatch):
     return c, cfg
 
 
-def test_capability_needs_exec_pointer_and_full(client):
+def test_capability_needs_exec_and_pointer(client):
     c, cfg = client
     assert 'pointer' not in c.capabilities()
-    cfg.set_exec_enabled(True); cfg.set_pointer_enabled(True)
-    assert 'pointer' not in c.capabilities()  # mode=workspace
-    cfg.data['mode'] = 'full'
+    cfg.set_pointer_enabled(True)
+    assert 'pointer' not in c.capabilities()  # общий доступ выключен
+    cfg.set_exec_enabled(True)
     assert 'pointer' in c.capabilities()
     cfg.set_exec_enabled(False)
     assert 'pointer' not in c.capabilities()

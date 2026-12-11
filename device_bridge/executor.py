@@ -9,18 +9,24 @@ Config file (JSON, created with defaults on first start):
 * Linux:   $XDG_CONFIG_HOME/augent-device-bridge/config.json (~/.config/...)
 Override with the DEVICE_BRIDGE_CONFIG environment variable.
 
-Keys:
-* exec_enabled  - false by default; the desktop toggle writes it.
-* pointer_enabled - false by default; "Управление курсором" toggle. Works only
-                  together with exec_enabled and mode "full" (pointer.py).
-* mode          - "workspace": cwd must be inside workspace_dir;
-                  "full": any cwd except blocked paths.
-* workspace_dir - default working folder (created if missing).
-* blocked_paths - folders that cwd may not be inside and that the command text
-                  may not reference. Defaults protect system folders, keys and
-                  this config folder. Empty list = defaults; edit to change.
-* shell         - "auto" | "powershell" | "cmd" | "bash" | "zsh" | "sh".
-* max_timeout   - upper bound in seconds for one command (1..300).
+Keys (all written by the desktop UI, "Разрешения" section):
+* exec_enabled     - master switch "Доступ к компьютеру", false by default.
+                     Everything below works only while it is on.
+* commands_enabled - shell commands. cwd is always inside workspace_dir and
+                     paths written in the command text must stay inside it.
+* files_enabled    - file_download / file_upload.
+* files_scope      - "all": any file except protected paths;
+                     "workspace": only inside workspace_dir.
+* screen_enabled   - screenshots of the whole desktop.
+* pointer_enabled  - mouse control (pointer.py), Windows only.
+* workspace_dir    - working folder (created if missing). The UI refuses a
+                     folder that is, or contains, a protected path.
+* blocked_paths    - extra protected paths on top of the built-in list
+                     (system folders, keys, browser profiles, this config).
+* shell            - "auto" | "powershell" | "cmd" | "bash" | "zsh" | "sh".
+* max_timeout      - upper bound in seconds for one command (1..300).
+Legacy "mode" ("workspace"/"full") is migrated once: full -> files_scope
+"all" + screen_enabled, workspace -> files_scope "workspace".
 
 Limit of the path policy: a shell command is arbitrary code. Checking cwd and
 paths written in the command text stops ordinary mistakes and direct
@@ -49,6 +55,8 @@ HARD_MAX_TIMEOUT = 300
 MAX_PARALLEL = 2
 AUDIT_MAX_BYTES = 1024 * 1024
 SHELLS = ('auto', 'powershell', 'cmd', 'bash', 'zsh', 'sh')
+FILES_SCOPES = ('all', 'workspace')
+BOOL_KEYS = ('exec_enabled', 'commands_enabled', 'files_enabled', 'screen_enabled', 'pointer_enabled')
 IS_WINDOWS = sys.platform == 'win32'
 
 
@@ -74,12 +82,28 @@ def default_workspace() -> Path:
 
 
 def default_blocked_paths(cfg_dir: Path) -> list[str]:
+    """Built-in protected paths: always enforced, config can only add more."""
     home = Path.home()
     common = [str(cfg_dir), str(home / '.ssh'), str(home / '.gnupg'), str(home / '.aws'),
-              str(home / '.kube'), str(home / '.docker')]
+              str(home / '.kube'), str(home / '.docker'), str(home / '.azure'),
+              str(home / '.config' / 'gh'), str(home / '.config' / 'gcloud'),
+              str(home / '.git-credentials'), str(home / '.netrc')]
+    if getattr(sys, 'frozen', False):
+        common.append(str(Path(sys.executable).resolve().parent))  # the client itself
     if IS_WINDOWS:
         drive = os.environ.get('SystemDrive', 'C:')
         env = os.environ.get
+        local, roaming = home / 'AppData' / 'Local', home / 'AppData' / 'Roaming'
+        # Saved passwords, cookies and sessions of browsers and messengers.
+        common += [str(local / 'Google' / 'Chrome' / 'User Data'),
+                   str(local / 'Microsoft' / 'Edge' / 'User Data'),
+                   str(local / 'Yandex' / 'YandexBrowser' / 'User Data'),
+                   str(local / 'BraveSoftware' / 'Brave-Browser' / 'User Data'),
+                   str(roaming / 'Opera Software'),
+                   str(roaming / 'Mozilla' / 'Firefox' / 'Profiles'),
+                   str(roaming / 'Telegram Desktop' / 'tdata'),
+                   str(local / 'Microsoft' / 'Vault'),
+                   str(home / 'NTUSER.DAT')]
         return [env('WINDIR', drive + '\\Windows'),
                 env('ProgramFiles', drive + '\\Program Files'),
                 env('ProgramFiles(x86)', drive + '\\Program Files (x86)'),
@@ -99,10 +123,13 @@ def default_blocked_paths(cfg_dir: Path) -> list[str]:
 def _default_config(cfg_dir: Path) -> dict:
     return {
         'exec_enabled': False,
+        'commands_enabled': True,
+        'files_enabled': True,
+        'files_scope': 'all',
+        'screen_enabled': False,
         'pointer_enabled': False,
-        'mode': 'workspace',
         'workspace_dir': str(default_workspace()),
-        'blocked_paths': default_blocked_paths(cfg_dir),
+        'blocked_paths': [],
         'shell': 'auto',
         'max_timeout': 120,
     }
@@ -130,15 +157,18 @@ class ExecConfig:
             raw = {'exec_enabled': False}
             self.load_error = True
         data = dict(defaults)
+        if 'mode' in raw and 'files_scope' not in raw:
+            full = raw['mode'] == 'full'
+            data['files_scope'] = 'all' if full else 'workspace'
+            data['screen_enabled'] = full
         for key in defaults:
             if key in raw:
                 data[key] = raw[key]
-        if type(data['exec_enabled']) is not bool:
-            data['exec_enabled'] = False
-        if type(data['pointer_enabled']) is not bool:
-            data['pointer_enabled'] = False
-        if data['mode'] not in ('workspace', 'full'):
-            data['mode'] = 'workspace'
+        for key in BOOL_KEYS:
+            if type(data[key]) is not bool:
+                data[key] = False
+        if data['files_scope'] not in FILES_SCOPES:
+            data['files_scope'] = 'workspace'
         if data['shell'] not in SHELLS:
             data['shell'] = 'auto'
         if (type(data['max_timeout']) is not int
@@ -147,9 +177,8 @@ class ExecConfig:
         if not isinstance(data['workspace_dir'], str) or not data['workspace_dir'].strip():
             data['workspace_dir'] = str(default_workspace())
         blocked = data['blocked_paths']
-        if (not isinstance(blocked, list) or not blocked
-                or any(not isinstance(b, str) or not b.strip() for b in blocked)):
-            data['blocked_paths'] = defaults['blocked_paths']
+        if not isinstance(blocked, list) or any(not isinstance(b, str) or not b.strip() for b in blocked):
+            data['blocked_paths'] = []
         return data
 
     def save(self) -> None:
@@ -174,13 +203,69 @@ class ExecConfig:
         self.data['pointer_enabled'] = bool(value)
         self.save()
 
+    def set_flag(self, key: str, value: bool) -> None:
+        if key not in BOOL_KEYS:
+            raise ValueError('unknown permission')
+        self.data[key] = bool(value)
+        self.save()
+
+    def set_files_scope(self, scope: str) -> None:
+        if scope not in FILES_SCOPES:
+            raise ValueError('unknown scope')
+        self.data['files_scope'] = scope
+        self.save()
+
+    def check_workspace(self, text) -> Path:
+        """Validate a folder chosen in the UI; raises PolicyError with a user message."""
+        if not isinstance(text, str) or not text.strip() or '\x00' in text:
+            raise PolicyError('Папка не выбрана.')
+        raw = Path(os.path.expanduser(text.strip()))
+        if not raw.is_absolute():
+            raise PolicyError('Нужен полный путь к папке.')
+        path = _real(str(raw))
+        if not path.is_dir():
+            raise PolicyError('Такой папки нет.')
+        if path.parent == path:
+            raise PolicyError('Корень диска нельзя сделать рабочей папкой.')
+        for b in self.blocked:
+            if is_inside(path, b):
+                raise PolicyError('Это защищённая папка: ' + str(b))
+            if is_inside(b, path):
+                raise PolicyError('В этой папке есть защищённые данные (' + str(b)
+                                  + '). Выберите папку поглубже, например Документы\\AuGent.')
+        return path
+
+    def set_workspace(self, text) -> Path:
+        path = self.check_workspace(text)
+        self.data['workspace_dir'] = str(path)
+        self.save()
+        return path
+
+    @property
+    def commands_enabled(self) -> bool:
+        return self.data['exec_enabled'] and self.data['commands_enabled']
+
+    @property
+    def files_enabled(self) -> bool:
+        return self.data['exec_enabled'] and self.data['files_enabled']
+
+    @property
+    def screen_enabled(self) -> bool:
+        return self.data['exec_enabled'] and self.data['screen_enabled']
+
     @property
     def workspace(self) -> Path:
         return _real(self.data['workspace_dir'])
 
     @property
     def blocked(self) -> list[Path]:
-        return [_real(p) for p in self.data['blocked_paths']]
+        out, seen = [], set()
+        for p in default_blocked_paths(self.path.parent) + list(self.data['blocked_paths']):
+            real = _real(p)
+            if _norm(real) not in seen:
+                seen.add(_norm(real))
+                out.append(real)
+        return out
 
 
 def _real(value: str) -> Path:
@@ -201,8 +286,10 @@ def is_inside(child: Path, parent: Path) -> bool:
     return c.startswith(p.rstrip(sep) + sep)
 
 
+# A path token starts a word (start of text or after a shell delimiter), so
+# `sub/a.txt` is not read as the absolute path `/a.txt`.
 _PATH_TOKEN = re.compile(
-    r'''(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|/|\.\.?[\\/]|%[^%\s]+%|\$\{[^}]+\}|\$env:[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*)(?:[^\s'"`;|&<>(){}=,]*)''',
+    r'''(?<![^\s'"`;|&<>(){}=,])(?:[A-Za-z]:[\\/]|\\\\|~[\\/]|/|\.\.?[\\/]|%[^%\s]+%|\$\{[^}]+\}|\$env:[A-Za-z_][A-Za-z0-9_]*|\$[A-Za-z_][A-Za-z0-9_]*)(?:[^\s'"`;|&<>(){}=,]*)''',
     re.IGNORECASE,
 )
 _ENV_TOKEN = re.compile(
@@ -230,33 +317,67 @@ def _expand_command_path(token: str) -> str:
     return os.path.expanduser(_ENV_TOKEN.sub(replace, token))
 
 
+_URL = re.compile(r'''[A-Za-z][A-Za-z0-9+.-]*://[^\s'"`]*''')
+# Bare "..", "~", "/" or "\" as a separate word: `cd ..`, `Set-Location \`.
+_BARE = re.compile(r'''(?:^|(?<=[\s'"`;|&(=,]))(\.\.|~|/|\\)(?=$|[\s'"`;|&)])''')
+
+
+_WORD_SPLIT = re.compile(r'''[\s'"`;|&<>(){}=,]+''')
+DEVNULL = ('/dev/null', '/dev/stdout', '/dev/stderr')
+
+
 def _command_path_tokens(command: str):
+    command = _URL.sub(' ', command)
     for match in re.finditer(r'''(['"])(.*?)\1''', command, re.DOTALL):
         token = match.group(2).strip()
         if token:
             yield token
     yield from (match.group(0) for match in _PATH_TOKEN.finditer(command))
+    yield from (match.group(1) for match in _BARE.finditer(command))
+    # Relative words with separators: `foo/../../x`, `docs\\a.txt`.
+    for word in _WORD_SPLIT.split(command):
+        if ('/' in word or '\\' in word) and word not in DEVNULL:
+            yield word
 
 
-def referenced_blocked_path(command: str, cwd: Path, blocked: list[Path]) -> Path | None:
-    """Best-effort: absolute/relative paths written in the command text."""
+def _referenced_paths(command: str, cwd: Path):
+    """Best-effort: realpaths of absolute/relative paths written in the command text."""
     seen = set()
     for token in _command_path_tokens(command):
-        token = token.rstrip('.,:')
-        if not token or token in seen:
+        # Sentence punctuation after a path, but keep `..` and `a/..`.
+        if token not in ('.', '..'):
+            token = re.sub(r'(?<=[^./\\])[.,:]+$', '', token)
+        if not token or token in seen or token in DEVNULL:
             continue
         seen.add(token)
-        if IS_WINDOWS and token.startswith('$') and not re.match(
+        if IS_WINDOWS and re.match(r'(?i)^\$home\b', token):
+            token = str(Path.home()) + token[5:]
+        elif IS_WINDOWS and token.startswith('$') and not re.match(
                 r'''(?i)^\$(?:\{env:[^}]+\}|env:[A-Za-z_][A-Za-z0-9_]*)''', token):
+            continue
+        # Windows switches (`dir /s`, `ipconfig /all`) are not paths.
+        if IS_WINDOWS and re.match(r'^/[^/\\]', token):
             continue
         expanded = _expand_command_path(token)
         candidate = Path(expanded)
         if not candidate.is_absolute():
             candidate = cwd / candidate
-        real = Path(os.path.realpath(str(candidate)))
+        yield token, Path(os.path.realpath(str(candidate)))
+
+
+def referenced_blocked_path(command: str, cwd: Path, blocked: list[Path]) -> Path | None:
+    for _, real in _referenced_paths(command, cwd):
         for b in blocked:
             if is_inside(real, b):
                 return b
+    return None
+
+
+def referenced_outside(command: str, cwd: Path, root: Path) -> str | None:
+    """First path in the command text that resolves outside root, else None."""
+    for token, real in _referenced_paths(command, cwd):
+        if not is_inside(real, root):
+            return token
     return None
 
 
@@ -330,18 +451,24 @@ class Executor:
         cfg = self.config
         if not cfg.exec_enabled:
             raise PolicyError('Command execution is disabled on this device')
+        if not cfg.commands_enabled:
+            raise PolicyError('Shell commands are turned off on this device (file operations may still work)')
         if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND or '\x00' in command:
             raise PolicyError('Invalid command')
-        cwd = self.safe_path(cwd_text, directory=True)
+        cwd = self.safe_path(cwd_text, directory=True, scope='workspace')
         blocked = cfg.blocked
         hit = referenced_blocked_path(command, cwd, blocked)
         if hit is not None:
             raise PolicyError('Command references a protected folder ' + str(hit))
+        out = referenced_outside(command, cwd, cfg.workspace)
+        if out is not None:
+            raise PolicyError('Commands run only inside the working folder ' + str(cfg.workspace)
+                              + '; path outside it: ' + out[:200] + '. Use file operations for other files.')
         if not cwd.is_dir():
             raise PolicyError('cwd does not exist: ' + str(cwd))
         return cwd
 
-    def safe_path(self, path_text=None, cwd_text=None, *, directory=False) -> Path:
+    def safe_path(self, path_text=None, cwd_text=None, *, directory=False, scope=None) -> Path:
         """Shared file/cwd policy: opt-in, realpaths, workspace and blocked paths.
 
         Relative file paths are rooted at the policy-checked cwd (workspace by
@@ -351,11 +478,12 @@ class Executor:
         cfg = self.config
         if not cfg.exec_enabled:
             raise PolicyError('Command execution is disabled on this device')
+        scope = scope or cfg.data['files_scope']
         workspace = cfg.workspace
         # Validate BEFORE mkdir; a configured symlink into a blocked folder is
         # not a reason to create anything there.
         def allowed(path):
-            if cfg.data['mode'] == 'workspace' and not is_inside(path, workspace):
+            if scope == 'workspace' and not is_inside(path, workspace):
                 raise PolicyError('Path is outside the workspace folder')
             if any(is_inside(path, b) for b in cfg.blocked):
                 raise PolicyError('Path is inside a protected folder')

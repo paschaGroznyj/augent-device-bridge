@@ -7,7 +7,12 @@ export interface State {
   status: Status;
   active: boolean;
   url: string;
-  exec: { available: boolean; enabled: boolean; mode: string | null; workspace: string | null; shell: string | null };
+  exec: {
+    available: boolean; enabled: boolean;
+    commands: boolean; files: boolean; files_scope: 'all' | 'workspace' | null;
+    screen: boolean; screen_supported: boolean;
+    workspace: string | null; shell: string | null; max_timeout: number | null; protected: string[];
+  };
   pointer: { supported: boolean; enabled: boolean; active: boolean };
   log: LogEntry[];
   messages: Message[];
@@ -20,6 +25,10 @@ interface PyApi {
   disconnect(): Promise<{ ok: boolean }>;
   set_exec(value: boolean): Promise<{ ok: boolean; enabled: boolean }>;
   set_pointer(value: boolean): Promise<{ ok: boolean; enabled: boolean }>;
+  set_perm(name: 'commands' | 'files' | 'screen' | 'pointer', value: boolean): Promise<{ ok: boolean }>;
+  set_files_scope(scope: string): Promise<{ ok: boolean }>;
+  choose_folder(): Promise<{ ok: boolean; workspace?: string; error?: string; cancelled?: boolean }>;
+  open_folder(): Promise<{ ok: boolean }>;
   clear_log(): Promise<{ ok: boolean }>;
 }
 declare global { interface Window { pywebview?: { api: PyApi } } }

@@ -120,14 +120,19 @@ def main():
     ap.add_argument('--port', type=int, default=18230)
     ap.add_argument('--fake', action='store_true')
     ap.add_argument('--config')
+    ap.add_argument('--pick', action='append', default=[],
+                    help='paths returned by the fake folder dialog, in order')
     a = ap.parse_args()
     cfg = ExecConfig(Path(a.config)) if a.config else None
     if a.fake:
         import device_bridge.controller as ctl
         ctl.pointer_available = lambda: True  # UI-стенд на Linux: показать переключатель курсора
+        ctl.screenshot_available = lambda: True
     c = Controller(client_factory=FakeClient if a.fake else __import__('device_bridge.core', fromlist=['BridgeClient']).BridgeClient,
                    exec_config=cfg)
-    ThreadingHTTPServer(('127.0.0.1', a.port), make_handler(Api(c))).serve_forever()
+    picks = list(a.pick)
+    picker = (lambda cur: picks.pop(0) if picks else None) if a.fake else None
+    ThreadingHTTPServer(('127.0.0.1', a.port), make_handler(Api(c, picker=picker))).serve_forever()
 
 
 if __name__ == '__main__':

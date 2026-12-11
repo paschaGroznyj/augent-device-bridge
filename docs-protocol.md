@@ -8,8 +8,8 @@
 - Лимит одного файла **10 МиБ**. Передача по HTTP(S) того же origin, что WSS; произвольные URL и redirects запрещены. HTTP без TLS разрешён только для loopback при локальной проверке.
 - Текстовый WSS передаёт только команду и метаданные. Бинарное содержимое идёт по отдельному HTTPS-запросу с одноразовым токеном, TTL **600 секунд**; проверяются размер и SHA-256. Токен не выводится в лог.
 - Скачивание на ПК не перезаписывает существующие файлы, родительская папка должна существовать. Публикация файла атомарная. Загрузка с ПК принимает только обычные файлы.
-- Все файловые операции требуют включённого **Allow agent commands**, соблюдают workspace/full и blocked_paths. Старые клиенты без `files` получают HTTP 409.
-- Скриншоты требуют **mode=full**, Pillow, доступной графической сессии и системного разрешения на захват экрана (особенно macOS). Без этого возвращается ошибка; shell fallback отсутствует. Картинка создаётся в памяти. Скриншот может раскрыть секреты открытых окон: делать только по прямой просьбе пользователя.
+- Все файловые операции требуют включённых **Доступ к компьютеру** и **Файлы**, соблюдают `files_scope` и защищённые папки. Старые клиенты без `files` получают HTTP 409.
+- Скриншоты требуют переключателя **Снимки экрана** (`screen_enabled`), Pillow, доступной графической сессии и системного разрешения на захват экрана (особенно macOS). Без этого возвращается ошибка; shell fallback отсутствует. Картинка создаётся в памяти. Скриншот может раскрыть секреты открытых окон: делать только по прямой просьбе пользователя.
 - Зависимость Pillow устанавливается из requirements.txt. На Linux для ImageGrab обычно нужен X11; headless/Wayland может не поддерживаться. Наличие зависимости не гарантирует разрешение ОС.
 
 ## Обновление клиента
@@ -203,8 +203,12 @@ HTTP 409; обновите клиент, а не отключайте прове
 
 ## Agent commands (exec)
 
-The **Allow agent commands** switch in the window is off by default. While it is off the
-device accepts only ping and notify; exec returns 409 to the agent.
+The **Доступ к компьютеру** switch (`exec_enabled`) is off by default. While it is off the
+device accepts only ping and notify; exec returns 409 to the agent. Under it the window has
+separate toggles: **Команды** (`commands_enabled`, default on), **Файлы** (`files_enabled`,
+default on, scope `files_scope`), **Снимки экрана** (`screen_enabled`, default off) and
+**Управление курсором** (`pointer_enabled`, default off). Capabilities are re-announced
+mid-session when a toggle changes.
 
 Path policy lives in a local config, created on first start:
 
@@ -213,10 +217,16 @@ Path policy lives in a local config, created on first start:
 - Linux: `~/.config/augent-device-bridge/config.json` (or `$XDG_CONFIG_HOME`)
 - Override: `DEVICE_BRIDGE_CONFIG=<path>`
 
-Fields: `mode` (`workspace` = only inside `workspace_dir`, `full` = anywhere except
-`blocked_paths`), `workspace_dir` (default `~/AuGent-Workspace`), `blocked_paths`
-(system folders, `.ssh`, `.aws`, the config folder itself), `shell`, `max_timeout`.
-Restart the client after editing. Every command is written to `exec-audit.log`
+Fields: the toggles above; `workspace_dir` (default `~/AuGent-Workspace`, chosen in the
+window; a drive root or a folder containing protected data is rejected); `files_scope`
+(`all` = any file except protected, `workspace` = only inside `workspace_dir`);
+`blocked_paths` (extra protected paths; built-in ones — system folders, `.ssh`, `.aws`,
+`.kube`, `.docker`, browser and messenger profiles, the config and client folders —
+cannot be removed); `shell`, `max_timeout`. An old config with `mode` is migrated:
+`full` → `files_scope=all` + screenshots on, `workspace` → `files_scope=workspace`.
+
+Shell commands always run with cwd inside `workspace_dir`; a command whose text
+references a path outside it (`C:\x`, `..\`, `cd ..`, `$HOME`, `%APPDATA%`) is rejected. Every command is written to `exec-audit.log`
 next to the config (command, cwd, exit code; output is not logged).
 
 The path check catches mistakes and direct references, not deliberately obfuscated
@@ -225,8 +235,7 @@ commands. For a hard boundary run the client as a separate OS user.
 ## Управление курсором (`pointer`)
 
 Клиент объявляет capability `pointer`, только если одновременно включены
-**Команды агента** и **Управление курсором** (`pointer_enabled` в config.json),
-`mode` = `full` и система Windows. Перед каждой командой условие проверяется
+**Доступ к компьютеру** и **Управление курсором** (`pointer_enabled`) и система Windows. Перед каждой командой условие проверяется
 ещё раз, поэтому команда от сервера без capability отклоняется на устройстве.
 
 Команда: `{"type":"command","operation":"pointer","actions":[...],"timeout":<=300,...}`.

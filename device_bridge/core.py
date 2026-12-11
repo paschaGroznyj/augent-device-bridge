@@ -107,7 +107,7 @@ class BridgeClient:
         if self._executor is None:
             return False
         cfg = self._executor.config
-        if not (cfg.exec_enabled and cfg.pointer_enabled and cfg.data['mode'] == 'full'):
+        if not (cfg.exec_enabled and cfg.pointer_enabled):
             return False
         if __package__:
             from .pointer import pointer_available
@@ -126,13 +126,20 @@ class BridgeClient:
 
     def capabilities(self):
         caps = ['ping', 'notify']
-        if self._executor is not None and self._executor.config.exec_enabled:
-            caps.extend(['exec', 'files'])
+        cfg = self._executor.config if self._executor is not None else None
+        if cfg is not None and cfg.exec_enabled:
+            # The gateway routes files/screenshot/pointer only while "exec" is
+            # announced, so the master switch announces it; a turned-off
+            # commands toggle is enforced here, in Executor.check().
+            caps.append('exec')
             if __package__:
                 from .transfers import screenshot_available
             else:
                 from transfers import screenshot_available
-            if self._executor.config.data['mode'] == 'full' and screenshot_available():
+            shot = cfg.screen_enabled and screenshot_available()
+            if cfg.files_enabled or shot:
+                caps.append('files')
+            if shot:
                 caps.append('screenshot')
             if self.pointer_allowed():
                 caps.append('pointer')
@@ -144,6 +151,13 @@ class BridgeClient:
             return
         self._executor.config.set_exec_enabled(value)
         if not value and self._pointer is not None:
+            self._pointer.cancel()
+        self._announce()
+
+    def refresh(self):
+        """Config changed in the UI: stop a pointer script that is no longer
+        allowed and re-announce capabilities mid-session."""
+        if self._pointer is not None and not self.pointer_allowed():
             self._pointer.cancel()
         self._announce()
 
