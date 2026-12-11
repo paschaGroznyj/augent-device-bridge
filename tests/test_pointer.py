@@ -219,3 +219,116 @@ def test_user_move_off_path_still_aborts_with_lag():
     b.nudge_after = 10
     with pytest.raises(P.Takeover):
         run([{'op': 'move', 'x': 900, 'y': 500, 'duration_ms': 500}], b)
+
+
+# ── drag / focus ────────────────────────────────────────────────────────
+def _segments(events):
+    """Moves grouped by button state: [(held, [(x, y), ...]), ...]."""
+    out, held, cur = [], False, []
+    for e in events:
+        if e[0] == 'move':
+            cur.append(e[1:])
+        elif e[0] in ('down', 'up'):
+            out.append((held, cur)); cur = []; held = e[0] == 'down'
+    out.append((held, cur))
+    return out
+
+
+def test_drag_is_one_press_with_dense_moves():
+    out, b = run([{'op': 'drag', 'points': [[100, 100], [400, 100], [400, 400], [100, 400]]}])
+    segs = _segments([e for e in b.events if e[0] != 'prepare'])
+    pressed = [pts for held, pts in segs if held]
+    assert len(pressed) == 1 and b.events.count(('down', 'left')) == 1
+    pts = [(100, 100)] + pressed[0]
+    assert pts[-1] == (100, 400)
+    gaps = [max(abs(x2 - x1), abs(y2 - y1)) for (x1, y1), (x2, y2) in zip(pts, pts[1:])]
+    assert max(gaps) <= P.SAMPLE_PX and (400, 100) in pts and (400, 400) in pts
+    assert out['x'] == 100 and out['y'] == 400
+
+
+def test_smooth_drag_passes_through_points_and_is_curved():
+    pts = [(100, 300), (300, 100), (500, 300)]
+    path = P.sample_path(pts, smooth=True)
+    assert path[0] == pts[0] and path[-1] == pts[-1] and (300, 100) in path
+    # a polyline would hit (200, 200); the spline bulges above it
+    near = min(path, key=lambda p: abs(p[0] - 200))
+    assert near[1] < 200
+    gaps = [max(abs(x2 - x1), abs(y2 - y1)) for (x1, y1), (x2, y2) in zip(path, path[1:])]
+    assert max(gaps) <= P.SAMPLE_PX
+
+
+def test_drag_released_on_takeover():
+    b = FakeBackend()
+    b.nudge_after = 30
+    with pytest.raises(P.Takeover):
+        run([{'op': 'drag', 'points': [[100, 100], [900, 100]], 'duration_ms': 800}], b)
+    assert b.events[-1] == ('up', 'left')
+
+
+@pytest.mark.parametrize('lag', [1, 3, 8])
+def test_fast_drag_with_lagging_cursor_is_not_takeover(lag):
+    b = LaggyBackend(lag=lag, screen=(0, 0, 2880, 1800))
+    out, _ = run([{'op': 'drag', 'points': [[200, 200], [1800, 1200]], 'smooth': True}], b)
+    assert out['steps'] == 1
+
+
+def test_press_waits_after_move():
+    slept = []
+    b = FakeBackend()
+    P.Pointer(backend=b, sleep=slept.append).run([{'op': 'click', 'x': 500, 'y': 300}])
+    assert P.SETTLE_S in slept
+
+
+class FocusBackend(FakeBackend):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.focused = None
+
+    def focus(self, title):
+        if title != 'Paint':
+            raise P.PointerError('No visible window with this title')
+        self.focused = title
+        return 'Без имени - Paint'
+
+    def foreground(self):
+        return self.focused or 'Chrome'
+
+    def scale(self):
+        return 2.0
+
+
+def test_focus_and_result_reports_foreground_and_scale():
+    b = FocusBackend()
+    out, _ = run([{'op': 'focus', 'title': 'Paint'}, {'op': 'click', 'x': 10, 'y': 10}], b)
+    assert out['foreground'] == 'Paint' and out['scale'] == 2.0
+    with pytest.raises(P.PointerError, match='No visible window'):
+        run([{'op': 'focus', 'title': 'Word'}], FocusBackend())
+
+
+@pytest.mark.parametrize('bad', [
+    [{'op': 'drag', 'points': [[1, 1]]}],
+    [{'op': 'drag', 'points': [[1, 1], [2]]}],
+    [{'op': 'drag', 'points': [[1, 1], [2, 2.5]]}],
+    [{'op': 'drag', 'points': [[1, 1]] * 201}],
+    [{'op': 'drag', 'points': [[1, 1], [2, 2]], 'smooth': 1}],
+    [{'op': 'drag', 'points': [[1, 1], [2, 2]], 'x': 1, 'y': 1}],
+    [{'op': 'drag', 'points': [[1, 1]] * 200, 'duration_ms': 100}] * 6,
+    [{'op': 'focus', 'title': ''}], [{'op': 'focus', 'title': 'a\nb'}], [{'op': 'focus'}],
+    [{'op': 'focus', 'title': 'x' * 129}],
+])
+def test_drag_focus_validation_rejects(bad):
+    with pytest.raises(P.PointerError):
+        P.validate(bad)
+
+
+def test_drag_outside_screen_rejected_before_press():
+    b = FakeBackend()
+    with pytest.raises(P.PointerError, match='outside'):
+        run([{'op': 'drag', 'points': [[10, 10], [1919, 10], [1930, 10]]}], b)
+    assert ('down', 'left') not in b.events
+
+
+def test_summary_has_no_title_text():
+    s = P.summary(P.validate([{'op': 'focus', 'title': 'Secret doc'},
+                              {'op': 'drag', 'points': [[1, 2], [3, 4]], 'smooth': True}]))
+    assert 'Secret' not in s and 'drag left 2pt smooth 1,2->3,4' in s
