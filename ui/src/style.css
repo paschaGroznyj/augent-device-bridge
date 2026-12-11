@@ -164,3 +164,12 @@ button { font: inherit; color: inherit; }
     grid-template-areas: "conn" "exec" "msgs" "log"; }
   .card--msgs, .card--log { height: 280px; }
 }
+
+/* поле при подключении: только чтение, не похоже на введённое значение */
+.inp:disabled { background: var(--surface2); color: var(--text-muted); cursor: default; border-style: dashed; }
+.inp:disabled::placeholder { color: var(--text-muted); font-style: italic; }
+/* текст сообщений в одной шкале с остальным текстом карточек */
+.msg p { font-size: 13.5px; line-height: 1.45; }
+/* журнал: если прокручен вниз, верх затухает — видно, что выше есть строки */
+.log.is-scrolled { -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 32px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 32px); }

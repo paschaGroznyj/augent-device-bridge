@@ -93,6 +93,7 @@ function addLog(items: LogEntry[]) {
   }
   while (logEl.children.length > MAX_LOG) logEl.firstElementChild!.remove();
   if (stick) logEl.scrollTop = logEl.scrollHeight;
+  logEl.classList.toggle('is-scrolled', logEl.scrollTop > 2);
 }
 
 function addMsgs(items: Message[]) {
@@ -205,3 +206,5 @@ async function boot() {
   tok.focus();
 }
 boot();
+
+logEl.addEventListener('scroll', () => logEl.classList.toggle('is-scrolled', logEl.scrollTop > 2), { passive: true });
