@@ -207,7 +207,7 @@ The **Доступ к компьютеру** switch (`exec_enabled`) is off by d
 device accepts only ping and notify; exec returns 409 to the agent. Under it the window has
 separate toggles: **Команды** (`commands_enabled`, default on), **Файлы** (`files_enabled`,
 default on, scope `files_scope`), **Снимки экрана** (`screen_enabled`, default off) and
-**Управление курсором** (`pointer_enabled`, default off). Capabilities are re-announced
+**Мышь и клавиатура** (`pointer_enabled`, default off). Capabilities are re-announced
 mid-session when a toggle changes.
 
 Path policy lives in a local config, created on first start:
@@ -232,10 +232,10 @@ next to the config (command, cwd, exit code; output is not logged).
 The path check catches mistakes and direct references, not deliberately obfuscated
 commands. For a hard boundary run the client as a separate OS user.
 
-## Управление курсором (`pointer`)
+## Мышь и клавиатура (`pointer`)
 
 Клиент объявляет capability `pointer`, только если одновременно включены
-**Доступ к компьютеру** и **Управление курсором** (`pointer_enabled`) и система Windows. Перед каждой командой условие проверяется
+**Доступ к компьютеру** и **Мышь и клавиатура** (`pointer_enabled`) и система Windows. Перед каждой командой условие проверяется
 ещё раз, поэтому команда от сервера без capability отклоняется на устройстве.
 
 Команда: `{"type":"command","operation":"pointer","actions":[...],"timeout":<=300,...}`.
@@ -249,6 +249,19 @@ commands. For a hard boundary run the client as a separate OS user.
 | `scroll` | `x?`, `y?`, `dy`, `dx` −50..50 | колесо в «щелчках», `dy` > 0 — вверх |
 | `wait` | `ms` 0..5000 | пауза |
 | `position` | — | ничего не делать, вернуть позицию |
+| `drag` | `points` 2..200 `[x, y]`, `button`, `duration_ms` 0..10000, `smooth` | одно нажатие вдоль ломаной или сплайна Catmull-Rom |
+| `focus` | `title` до 128 символов | вывести окно на передний план (точное совпадение, потом конец, потом подстрока) |
+| `key` | `keys` вида `ctrl+z`, `ctrl+shift+s`, `delete`, `f5`; `count` 1..20 | сочетание клавиш в активное окно |
+| `type` | `text` 1..500 символов | ввести текст; `\n` = Enter, `\t` = Tab |
+
+`key`: модификаторы `ctrl`, `shift`, `alt`, `win`, затем одна клавиша: `a`..`z`,
+`0`..`9`, `f1`..`f24`, `enter`, `esc`, `tab`, `space`, `backspace`, `delete`,
+`insert`, `home`, `end`, `pageup`, `pagedown`, `left`/`right`/`up`/`down`, `apps`,
+`plus`, `minus`, `comma`, `period`. Нажатия идут одним вызовом SendInput с
+виртуальными кодами и скан-кодами, поэтому сочетания работают в любой раскладке.
+`type` шлёт каждый символ как `KEYEVENTF_UNICODE`: кириллица и эмодзи вводятся
+без переключения раскладки. Если пользователь держит Ctrl/Alt/Shift/Win, шаг
+клавиатуры не выполняется. В журнал пишется только длина текста, не сам текст.
 
 Координаты — физические пиксели виртуального экрана, та же система, что у
 скриншота (левый верхний угол основного монитора = 0,0). Точка вне экрана

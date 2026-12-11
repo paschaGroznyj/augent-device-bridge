@@ -209,7 +209,7 @@ class Controller:
             except Exception:
                 self._add_log('error', 'Не удалось сохранить файл настроек.')
                 return {'ok': False, 'enabled': self._config.pointer_enabled}
-            self._add_log('status', 'Управление курсором ' + ('разрешено' if value else 'запрещено'))
+            self._add_log('status', 'Мышь и клавиатура: ' + ('разрешено' if value else 'запрещено'))
             return {'ok': True, 'enabled': value}
 
     def _refresh_client(self):

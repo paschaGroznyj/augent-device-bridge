@@ -60,7 +60,7 @@ try:
             pg.click('#pt'); pg.wait_for_selector('#pt[aria-checked="true"]')
             pg.click('#fl-scope [data-v="workspace"]'); pg.wait_for_selector('#fl-scope [data-v="workspace"][aria-checked="true"]')
             d = pg.inner_text('#ex-d')
-            for need in ('файлы только в рабочей папке', 'снимки экрана', 'управлять мышью'):
+            for need in ('файлы только в рабочей папке', 'снимки экрана', 'управлять мышью и клавиатурой'):
                 if need not in d: BAD.append(f'{tag} summary missing {need}')
             c = json.loads(cfg.read_text())
             if (c.get('files_scope'), c.get('screen_enabled'), c.get('pointer_enabled')) != ('workspace', True, True):

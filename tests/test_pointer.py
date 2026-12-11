@@ -93,7 +93,7 @@ def test_outside_screen_rejected_before_any_input():
 
 
 @pytest.mark.parametrize('bad', [
-    [], 'click', [{'op': 'type', 'text': 'x'}], [{'op': 'click', 'x': 1}],
+    [], 'click', [{'op': 'hotkey', 'keys': 'x'}], [{'op': 'click', 'x': 1}],
     [{'op': 'click', 'button': 'x1'}], [{'op': 'move', 'x': 1.5, 'y': 2}],
     [{'op': 'move', 'x': True, 'y': 2}], [{'op': 'scroll'}], [{'op': 'click', 'cmd': 'rm'}],
     [{'op': 'wait', 'ms': 5000}] * 7, [{'op': 'position'}] * 51,
@@ -332,3 +332,90 @@ def test_summary_has_no_title_text():
     s = P.summary(P.validate([{'op': 'focus', 'title': 'Secret doc'},
                               {'op': 'drag', 'points': [[1, 2], [3, 4]], 'smooth': True}]))
     assert 'Secret' not in s and 'drag left 2pt smooth 1,2->3,4' in s
+
+
+# ── keyboard ─────────────────────────────────────────────────────────────
+class KeyBackend(FakeBackend):
+    def __init__(self, held=()):
+        super().__init__()
+        self.held = list(held)
+
+    def hotkey(self, mods, vk, ext):
+        self.events.append(('hotkey', tuple(mods), vk, ext))
+
+    def type_char(self, ch):
+        self.events.append(('char', ch))
+
+    def modifiers_down(self):
+        return self.held
+
+
+def kb(events):
+    return [e for e in events if e[0] in ('hotkey', 'char')]
+
+
+@pytest.mark.parametrize('keys,mods,vk,ext,name', [
+    ('ctrl+z', (0x11,), 0x5A, False, 'ctrl+z'),
+    ('Ctrl + Shift + S', (0x11, 0x10), 0x53, False, 'ctrl+shift+s'),
+    ('delete', (), 0x2E, True, 'delete'),
+    ('alt+f4', (0x12,), 0x73, False, 'alt+f4'),
+    ('ctrl+plus', (0x11,), 0xBB, False, 'ctrl+plus'),
+    ('win', (), 0x5B, True, 'win'),
+    ('shift+left', (0x10,), 0x25, True, 'shift+left'),
+])
+def test_parse_keys(keys, mods, vk, ext, name):
+    k = P.parse_keys(keys)
+    assert (tuple(k['mods']), k['vk'], k['ext'], k['name']) == (mods, vk, ext, name)
+
+
+@pytest.mark.parametrize('keys', ['', 'ctrl+', 'ctrl+ctrl+z', 'hyper+z', 'ctrl+zz', 'z+ctrl',
+                                  5, None, 'a' * 41])
+def test_parse_keys_rejects(keys):
+    with pytest.raises(P.PointerError):
+        P.parse_keys(keys)
+
+
+def test_key_and_type_run_in_order():
+    b = KeyBackend()
+    out, _ = run([{'op': 'key', 'keys': 'ctrl+z', 'count': 3},
+                  {'op': 'type', 'text': 'Привет\r\n!'},
+                  {'op': 'key', 'keys': 'enter'}], b)
+    assert out['steps'] == 3
+    assert kb(b.events) == [('hotkey', (0x11,), 0x5A, False)] * 3 + \
+        [('char', c) for c in 'Привет\n!'] + [('hotkey', (), 0x0D, False)]
+
+
+@pytest.mark.parametrize('bad', [
+    {'op': 'key'}, {'op': 'key', 'keys': 'ctrl+z', 'count': 0}, {'op': 'key', 'keys': 'ctrl+z', 'count': 21},
+    {'op': 'key', 'keys': 'ctrl+z', 'x': 1, 'y': 1}, {'op': 'type', 'text': ''}, {'op': 'type', 'text': 'a' * 501},
+    {'op': 'type', 'text': 'a\x1bb'}, {'op': 'type', 'text': 5},
+])
+def test_keyboard_validation(bad):
+    with pytest.raises(P.PointerError):
+        P.validate([bad])
+
+
+def test_held_modifier_stops_keyboard_before_any_key():
+    b = KeyBackend(held=[0x11])
+    with pytest.raises(P.Takeover):
+        run([{'op': 'type', 'text': 'abc'}], b)
+    assert kb(b.events) == []
+
+
+def test_keyboard_unsupported_backend():
+    with pytest.raises(P.PointerError, match='Keyboard'):
+        run([{'op': 'key', 'keys': 'ctrl+a'}])
+
+
+def test_type_is_not_logged():
+    s = P.summary(P.validate([{'op': 'type', 'text': 'секрет'}, {'op': 'key', 'keys': 'Ctrl+A', 'count': 2}]))
+    assert 'секрет' not in s
+    assert s == 'type 6ch; key ctrl+ax2'
+
+
+def test_mouse_moved_during_typing_stops():
+    b = KeyBackend()
+    b.nudge_after = 3
+    with pytest.raises(P.Takeover):
+        run([{'op': 'type', 'text': 'x' * 100}], b)
+    assert 0 < len(kb(b.events)) < 100

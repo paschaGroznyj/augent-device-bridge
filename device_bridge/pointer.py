@@ -2,7 +2,7 @@
 
 The agent sends a short script of mouse steps; this module validates it and
 replays it with SendInput on Windows. Nothing here runs unless the user turned
-on both "Команды агента" and "Управление курсором" and the config is mode=full.
+on both "Команды агента" and "Мышь и клавиатура" and the config is mode=full.
 
 Coordinates are physical pixels of the virtual screen, the same space as
 capture_screenshot (primary monitor top-left is 0,0).
@@ -53,7 +53,30 @@ KEYS = {
     'position': set(),
     'drag': {'points', 'button', 'duration_ms', 'smooth'},
     'focus': {'title'},
+    'key': {'keys', 'count'},
+    'type': {'text'},
 }
+MAX_KEY_COUNT = 20
+MAX_TYPE_CHARS = 500
+TYPE_CHAR_S = 0.008      # pause between typed characters: slow apps drop bursts
+KEY_GAP_S = 0.03         # pause between repeats of one shortcut
+
+# Modifier names -> virtual-key codes (left-hand keys).
+MODIFIERS = {'ctrl': 0x11, 'control': 0x11, 'shift': 0x10, 'alt': 0x12, 'win': 0x5B}
+# Named keys -> (virtual-key code, extended flag). Letters/digits/F-keys below.
+NAMED_KEYS = {
+    'enter': (0x0D, False), 'return': (0x0D, False), 'esc': (0x1B, False), 'escape': (0x1B, False),
+    'tab': (0x09, False), 'space': (0x20, False), 'backspace': (0x08, False),
+    'delete': (0x2E, True), 'del': (0x2E, True), 'insert': (0x2D, True), 'ins': (0x2D, True),
+    'home': (0x24, True), 'end': (0x23, True), 'pageup': (0x21, True), 'pagedown': (0x22, True),
+    'left': (0x25, True), 'up': (0x26, True), 'right': (0x27, True), 'down': (0x28, True),
+    'apps': (0x5D, True), 'menu': (0x5D, True), 'printscreen': (0x2C, True),
+    'plus': (0xBB, False), 'minus': (0xBD, False), 'comma': (0xBC, False), 'period': (0xBE, False),
+}
+for _c in 'abcdefghijklmnopqrstuvwxyz0123456789':
+    NAMED_KEYS[_c] = (ord(_c.upper()), False)
+for _n in range(1, 25):
+    NAMED_KEYS[f'f{_n}'] = (0x6F + _n, False)
 
 
 class PointerError(Exception):
@@ -139,6 +162,19 @@ def validate(actions) -> list[dict]:
             ms = _int(raw.get('duration_ms', 0), 0, MAX_DRAG_MS, f'step {i}: duration_ms')
             step['duration_ms'] = ms or _auto_drag_ms(clean)
             total += step['duration_ms'] + 100
+        elif op == 'key':
+            step['keys'] = parse_keys(raw.get('keys'), i)
+            step['count'] = _int(raw.get('count', 1), 1, MAX_KEY_COUNT, f'step {i}: count')
+            total += 40 * step['count']
+        elif op == 'type':
+            text = raw.get('text')
+            if not isinstance(text, str) or not 0 < len(text) <= MAX_TYPE_CHARS:
+                raise PointerError(f'step {i}: text must be 1..{MAX_TYPE_CHARS} characters')
+            text = text.replace('\r\n', '\n')
+            if any(ord(c) < 32 and c not in '\n\t' for c in text):
+                raise PointerError(f'step {i}: text may contain only printable characters, newline and tab')
+            step['text'] = text
+            total += 12 * len(text)
         elif op == 'focus':
             title = raw.get('title')
             if not isinstance(title, str) or not title.strip() or len(title) > MAX_TITLE \
@@ -150,6 +186,37 @@ def validate(actions) -> list[dict]:
     if total > MAX_TOTAL_MS:
         raise PointerError(f'script too long: ~{total} ms, limit {MAX_TOTAL_MS}')
     return out
+
+
+def parse_keys(value, i=0) -> dict:
+    """'ctrl+shift+z' -> {'mods': [vk...], 'vk': int, 'ext': bool, 'name': 'ctrl+shift+z'}.
+
+    Exactly one main key, modifiers do not repeat. A bare modifier ('win')
+    is allowed and becomes the main key."""
+    if not isinstance(value, str) or not 0 < len(value) <= 40:
+        raise PointerError(f'step {i}: keys must be a shortcut like "ctrl+z"')
+    parts = [p.strip().casefold() for p in value.split('+')]
+    if any(not p for p in parts):
+        raise PointerError(f'step {i}: keys must be a shortcut like "ctrl+z" (use "plus" for +)')
+    *mods, main = parts
+    vks = []
+    for m in mods:
+        if m not in MODIFIERS:
+            raise PointerError(f'step {i}: unknown modifier "{m}" (ctrl, shift, alt, win)')
+        if MODIFIERS[m] in vks:
+            raise PointerError(f'step {i}: modifier "{m}" repeats')
+        vks.append(MODIFIERS[m])
+    if main in MODIFIERS:
+        vk, ext = MODIFIERS[main], main == 'win'
+        if vk in vks:
+            raise PointerError(f'step {i}: modifier "{main}" repeats')
+    elif main in NAMED_KEYS:
+        vk, ext = NAMED_KEYS[main]
+    else:
+        raise PointerError(f'step {i}: unknown key "{main}"')
+    names = {0x11: 'ctrl', 0x10: 'shift', 0x12: 'alt', 0x5B: 'win'}
+    name = '+'.join([names[v] for v in vks] + [names[vk] if main in MODIFIERS else main])
+    return {'mods': vks, 'vk': vk, 'ext': ext, 'name': name}
 
 
 def _length(pts) -> float:
@@ -213,6 +280,10 @@ def summary(steps: list[dict]) -> str:
                          f" {x0},{y0}->{x1},{y1}")
         elif s['op'] == 'focus':
             parts.append(f"focus {len(s['title'])}ch")
+        elif s['op'] == 'key':
+            parts.append(f"key {s['keys']['name']}x{s['count']}")
+        elif s['op'] == 'type':
+            parts.append(f"type {len(s['text'])}ch")   # never the text itself
         else:
             parts.append(f"{s['op']}{at}")
     if len(steps) > 8:
@@ -274,6 +345,10 @@ class WinBackend:
             self._dwm = dwm
         except OSError:
             self._dwm = None
+        u.MapVirtualKeyW.argtypes = [w.UINT, w.UINT]
+        u.MapVirtualKeyW.restype = w.UINT
+        u.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        u.GetAsyncKeyState.restype = ctypes.c_short
         u.SendInput.argtypes = [w.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
         u.SendInput.restype = w.UINT
         u.GetCursorPos.argtypes = [ctypes.POINTER(w.POINT)]
@@ -367,6 +442,46 @@ class WinBackend:
         inp = self._INPUT(type=1)  # INPUT_KEYBOARD
         inp.u.ki = self._KEYBDINPUT(vk, 0, 2 if up else 0, 0, 0)
         self._u.SendInput(1, self._c.byref(inp), self._c.sizeof(self._INPUT))
+
+    def _send_keys(self, events):
+        """events: [(vk, scan, flags)], sent in ONE SendInput call so the
+        user's own typing cannot interleave with a shortcut."""
+        n = len(events)
+        arr = (self._INPUT * n)()
+        for k, (vk, scan, flags) in enumerate(events):
+            arr[k].type = 1  # INPUT_KEYBOARD
+            arr[k].u.ki = self._KEYBDINPUT(vk, scan, flags, 0, 0)
+        if self._u.SendInput(n, arr, self._c.sizeof(self._INPUT)) != n:
+            raise PointerError('Input blocked by Windows (UAC prompt or locked screen?)')
+
+    def hotkey(self, mods, vk, ext):
+        """Modifiers down, key down/up, modifiers up in reverse order.
+        Virtual-key codes plus scan codes: shortcuts work in any layout."""
+        def sc(v):
+            return self._u.MapVirtualKeyW(v, 0) & 0xFF   # MAPVK_VK_TO_VSC
+        E, UP = 0x0001, 0x0002                           # EXTENDEDKEY, KEYUP
+        ev = [(m, sc(m), E if m == 0x5B else 0) for m in mods]
+        f = E if ext else 0
+        ev += [(vk, sc(vk), f), (vk, sc(vk), f | UP)]
+        ev += [(m, sc(m), (E if m == 0x5B else 0) | UP) for m in reversed(mods)]
+        self._send_keys(ev)
+
+    def type_char(self, ch):
+        """One character as KEYEVENTF_UNICODE: independent of the keyboard
+        layout (Cyrillic, emoji). Newline and tab go as real Enter/Tab."""
+        if ch == '\n':
+            return self.hotkey([], 0x0D, False)
+        if ch == '\t':
+            return self.hotkey([], 0x09, False)
+        data = ch.encode('utf-16-le')
+        units = [int.from_bytes(data[k:k + 2], 'little') for k in range(0, len(data), 2)]
+        U, UP = 0x0004, 0x0002                           # UNICODE, KEYUP
+        self._send_keys([(0, c, U) for c in units] + [(0, c, U | UP) for c in units])
+
+    def modifiers_down(self) -> list[int]:
+        """Modifier keys the user is physically holding right now."""
+        g = self._u.GetAsyncKeyState
+        return [vk for vk in (0x10, 0x11, 0x12, 0x5B, 0x5C) if g(vk) & 0x8000]
 
     def focus(self, title) -> str:
         """Bring the first top-level window whose title matches to the front.
@@ -520,6 +635,10 @@ class Pointer:
                     self._drag(step, held, (left, top, width, height))
                 elif op == 'focus':
                     self._focus(step['title'])
+                elif op == 'key':
+                    self._keys(step)
+                elif op == 'type':
+                    self._type(step['text'])
                 done += 1
             x, y = b.pos()
             out = {'x': x, 'y': y, 'steps': done,
@@ -619,6 +738,34 @@ class Pointer:
         self._sleep(0.15)   # let the window repaint/activate before the next step
         self._expected = self.backend.pos()
         self._trail = [self._expected]
+
+    def _keyboard(self, name):
+        fn = getattr(self.backend, name, None)
+        if fn is None:
+            raise PointerError('Keyboard input is not supported on this system')
+        held = getattr(self.backend, 'modifiers_down', None)
+        if held is not None and held():
+            # The user holds Ctrl/Alt/Shift/Win: our keys would combine with it.
+            raise Takeover('The user is holding a modifier key: keyboard step stopped')
+        return fn
+
+    def _keys(self, step):
+        fn = self._keyboard('hotkey')
+        k = step['keys']
+        for n in range(step['count']):
+            if n:
+                self._sleep(KEY_GAP_S)
+            self._check()
+            fn(k['mods'], k['vk'], k['ext'])
+        self._sleep(KEY_GAP_S)
+
+    def _type(self, text):
+        fn = self._keyboard('type_char')
+        for n, ch in enumerate(text):
+            if n % 20 == 0:
+                self._check()
+            fn(ch)
+            self._sleep(TYPE_CHAR_S)
 
     def _wait(self, ms):
         left = ms

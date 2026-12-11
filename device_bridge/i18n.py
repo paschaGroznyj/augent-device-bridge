@@ -56,6 +56,8 @@ POINTER_STOP = {
     'Pointer control was switched off on the device': 'управление курсором выключено',
     'Pointer control is off on the device': 'управление курсором выключено, команда отклонена',
     'Another pointer script is running': 'уже выполняется другая команда курсора',
+    'The user is holding a modifier key: keyboard step stopped': 'вы держите Ctrl, Alt, Shift или Win, агент остановлен',
+    'Keyboard input is not supported on this system': 'ввод с клавиатуры не поддерживается на этой системе',
 }
 
 PATTERNS = [

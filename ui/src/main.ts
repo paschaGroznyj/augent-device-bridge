@@ -123,8 +123,8 @@ app.innerHTML = `
         </div>
         <div class="pr" id="pt-box">
           <span class="pr__ic">${svg(ICON.cursor)}</span>
-          <div class="pr__t"><b>Управление курсором</b><p class="desc" id="pt-d"></p></div>
-          <button type="button" class="sw" id="pt" role="switch" aria-checked="false" aria-label="Разрешить агенту управлять курсором"><i></i></button>
+          <div class="pr__t"><b>Мышь и клавиатура</b><p class="desc" id="pt-d"></p></div>
+          <button type="button" class="sw" id="pt" role="switch" aria-checked="false" aria-label="Разрешить агенту управлять мышью и клавиатурой"><i></i></button>
         </div>
       </div>
       <h3 class="sec__sub">Защищённые папки</h3>
@@ -253,7 +253,7 @@ function renderPerms(s: State) {
     can.cm && 'запускать команды в рабочей папке',
     can.fl && (e.files_scope === 'all' ? 'забирать и класть файлы, кроме защищённых' : 'забирать и класть файлы только в рабочей папке'),
     can.sc && 'делать снимки экрана',
-    can.pt && 'управлять мышью',
+    can.pt && 'управлять мышью и клавиатурой',
   ].filter(Boolean) as string[];
   $('ex-d').textContent = !e.available ? 'Настройки не загрузились: доступ недоступен.'
     : !master ? 'Выключено. Агент может только проверять связь и присылать сообщения.'
@@ -290,8 +290,8 @@ function renderPerms(s: State) {
   $('nav-live').hidden = !live;
   // только наши литералы, без данных от сервера
   $('pt-d').innerHTML = !p.supported ? 'Доступно только в Windows.'
-    : live ? '<b class="live"><i></i>Агент двигает мышь</b>Двиньте мышь, чтобы остановить агента.'
-    : 'Агент может двигать мышь, нажимать и\u00a0прокручивать. Двиньте мышь, чтобы остановить агента.'
+    : live ? '<b class="live"><i></i>Агент управляет мышью и клавиатурой</b>Двиньте мышь, чтобы остановить агента.'
+    : 'Агент может двигать мышь, нажимать, прокручивать, нажимать сочетания клавиш и\u00a0вводить текст. Двиньте мышь, чтобы остановить агента.'
       + (master && p.enabled && !can.sc ? ' Без снимков экрана агент действует вслепую.' : '');
 
   const prot = e.protected || [];
