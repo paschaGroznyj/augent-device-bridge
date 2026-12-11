@@ -13,6 +13,7 @@ import time
 from .core import BridgeClient, normalize_url, valid_notification_text
 from .executor import ExecConfig, Executor
 from . import i18n
+from .pointer import pointer_available
 
 DEFAULT_URL = 'https://augent.uva-advanced.ru'
 MAX_LOG = 300
@@ -38,6 +39,7 @@ class Controller:
         self._disconnecting = False
         self._closing = False
         self._url = DEFAULT_URL
+        self._pointer_active = False
         try:
             self._config = exec_config or ExecConfig()
             self._executor = Executor(self._config)
@@ -67,6 +69,12 @@ class Controller:
                     'workspace': str(cfg.workspace) if cfg else None,
                     'shell': self._executor.shell_name() if self._executor else None,
                 },
+                'pointer': {
+                    # supported: this OS can inject input; enabled: the stored toggle.
+                    'supported': pointer_available(),
+                    'enabled': bool(cfg and cfg.pointer_enabled),
+                    'active': self._pointer_active,
+                },
                 'log': [e for e in self._log if e['id'] > since],
                 'messages': [m for m in self._messages if m['id'] > since],
                 'cursor': max([0] + [e['id'] for e in self._log] + [m['id'] for m in self._messages]),
@@ -77,6 +85,7 @@ class Controller:
         if self._client is not None and not self._busy():
             self._client = self._worker = None
             self._disconnecting = False
+            self._pointer_active = False
             if not self._closing:
                 self._status = 'unauthorized' if self._unauthorized else 'stopped'
                 self._add_log('log', 'Соединение завершено. Чтобы переподключиться, вставьте токен ещё раз.')
@@ -86,6 +95,9 @@ class Controller:
         def emit(kind, message):
             with self._lock:
                 if generation != self._generation:
+                    return
+                if kind == 'pointer':
+                    self._pointer_active = bool(message)
                     return
                 if kind == 'notification':
                     if valid_notification_text(message):
@@ -174,6 +186,20 @@ class Controller:
                 self._add_log('error', 'Не удалось сохранить файл настроек.')
                 return {'ok': False, 'enabled': self._config.exec_enabled}
             self._add_log('status', 'Команды агента ' + ('разрешены' if value else 'запрещены'))
+            return {'ok': True, 'enabled': value}
+
+    def set_pointer(self, value: bool) -> dict:
+        value = bool(value)
+        with self._lock:
+            if self._config is None:
+                return {'ok': False, 'enabled': False}
+            try:
+                setter = getattr(self._client, 'set_pointer_enabled', None) if self._client else None
+                (setter or self._config.set_pointer_enabled)(value)
+            except Exception:
+                self._add_log('error', 'Не удалось сохранить файл настроек.')
+                return {'ok': False, 'enabled': self._config.pointer_enabled}
+            self._add_log('status', 'Управление курсором ' + ('разрешено' if value else 'запрещено'))
             return {'ok': True, 'enabled': value}
 
     def clear_log(self) -> dict:

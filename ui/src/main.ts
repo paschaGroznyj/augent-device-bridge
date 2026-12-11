@@ -14,6 +14,7 @@ const ICON = {
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2.5"/><rect x="3" y="13" width="18" height="7" rx="2.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  cursor: '<path d="M5 3.5l13.5 6.3-5.6 1.9-1.9 5.6z"/><path d="M13.2 13.2l5.3 5.3"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/>',
 };
 const svg = (p: string, cls = '') =>
@@ -58,6 +59,13 @@ app.innerHTML = `
       </div>
       <p class="desc" id="ex-d">Агент сможет запускать команды и работать с файлами на этом компьютере.</p>
       <dl class="kv" id="kv"></dl>
+      <div class="sub" id="pt-box">
+        <div class="row">
+          <h3 class="sub__h">${svg(ICON.cursor)}Управление курсором</h3>
+          <button type="button" class="sw" id="pt" role="switch" aria-checked="false" aria-label="Разрешить агенту управлять курсором"><i></i></button>
+        </div>
+        <p class="desc" id="pt-d"></p>
+      </div>
     </article>
     <article class="card card--msgs">
       <h2 class="card__h">${svg(ICON.bell)}Сообщения от агента <b class="cnt" id="mc" hidden></b></h2>
@@ -75,6 +83,7 @@ app.innerHTML = `
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const url = $<HTMLInputElement>('url'), tok = $<HTMLInputElement>('tok');
 const go = $<HTMLButtonElement>('go'), ex = $<HTMLButtonElement>('ex'), err = $('err');
+const pt = $<HTMLButtonElement>('pt');
 const logEl = $('log'), msgsEl = $('msgs');
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const hm = (ts: number) => new Date(ts * 1000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -135,8 +144,30 @@ function render(s: State) {
     <dt>Доступ</dt><dd>${esc(MODE[e.mode || ''] || e.mode || '—')}</dd>
     <dt>Папка</dt><dd class="mono" title="${esc(e.workspace || '')}">${esc(midPath(e.workspace || '—'))}</dd>
     <dt>Оболочка</dt><dd class="mono">${esc(e.shell || '—')}</dd>` : '';
+  renderPointer(s);
   if (s.status !== prevStatus && s.status === 'unauthorized') showErr('Сервер не принял токен: он истёк, отозван или уже используется. Получите новый.');
   prevStatus = s.status;
+}
+
+// Курсор работает только поверх «Команд агента» и полного доступа: иначе
+// переключатель неактивен и объясняет, чего не хватает.
+function renderPointer(s: State) {
+  const p = s.pointer, e = s.exec;
+  const blocked = !p.supported ? 'Доступно только в Windows.'
+    : !e.available ? 'Файл настроек не загрузился.'
+    : !e.enabled ? 'Сначала включите «Команды агента».'
+    : e.mode !== 'full' ? 'Нужен полный доступ: в <code>config.json</code> укажите <code>"mode": "full"</code>.'
+    : '';
+  const on = p.enabled && !blocked;
+  pt.disabled = !p.supported || !e.available || !e.enabled || e.mode !== 'full';
+  pt.setAttribute('aria-checked', String(on));
+  const box = $('pt-box');
+  box.classList.toggle('is-live', on && p.active);
+  // blocked содержит только наши литералы (с <code>), без данных от сервера.
+  $('pt-d').innerHTML = blocked
+    || (on && p.active ? '<b class="live"><i></i>Агент двигает мышь</b>Двиньте мышь, чтобы остановить агента.'
+    : on ? 'Разрешено. Агент может двигать мышь, нажимать и\u00a0прокручивать. Двиньте мышь, чтобы остановить агента.'
+    : 'Выключено. Агент не\u00a0трогает мышь.');
 }
 
 function showErr(text: string) {
@@ -186,6 +217,11 @@ async function boot() {
   ex.addEventListener('click', async () => {
     if (ex.disabled) return;
     await api.set_exec(ex.getAttribute('aria-checked') !== 'true');
+    tick();
+  });
+  pt.addEventListener('click', async () => {
+    if (pt.disabled) return;
+    await api.set_pointer(pt.getAttribute('aria-checked') !== 'true');
     tick();
   });
   $('clr').addEventListener('click', async () => { await api.clear_log(); logEl.innerHTML = ''; });

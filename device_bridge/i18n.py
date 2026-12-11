@@ -18,6 +18,7 @@ EXACT = {
     'Gateway no longer waits for this result': 'Сервер больше не ждёт этот результат',
     'File operation finished': 'Операция с файлом завершена',
     'Running command': 'Выполняю команду агента',
+    'Pointer script finished': 'Агент закончил управлять курсором',
     'Gateway temporarily unavailable': 'Сервер временно недоступен, повторю попытку',
     'Protocol mismatch: connection stopped': 'Несовместимая версия протокола: соединение остановлено. Обновите приложение.',
     'Check server URL and nginx WebSocket route (unexpected HTTP response)':
@@ -44,7 +45,18 @@ EXACT = {
         'Не удалось подключиться.',
 }
 
+POINTER_STOP = {
+    'The user moved the mouse: pointer script stopped': 'вы двинули мышь, агент остановлен',
+    'Pointer control was switched off on the device': 'управление курсором выключено',
+    'Pointer control is off on the device': 'управление курсором выключено, команда отклонена',
+    'Another pointer script is running': 'уже выполняется другая команда курсора',
+}
+
 PATTERNS = [
+    (re.compile(r'^Agent controls the pointer: (.*)$'), lambda m: 'Агент управляет курсором: ' + m.group(1)),
+    (re.compile(r'^Pointer script stopped: (.*)$'),
+     lambda m: 'Курсор: ' + POINTER_STOP.get(m.group(1), 'команда отклонена (' + m.group(1) + ')')),
+    (re.compile(r'^Pointer script crashed: (\w+)$'), lambda m: 'Сбой управления курсором: ' + m.group(1)),
     (re.compile(r'^Command finished, exit (-?\d+|None)$'), lambda m: 'Команда завершена, код ' + m.group(1)),
     (re.compile(r'^File operation crashed: (\w+)$'), lambda m: 'Сбой операции с файлом: ' + m.group(1)),
     (re.compile(r'^WebSocket handshake HTTP (\d+|unknown)$'), lambda m: 'Ответ сервера при подключении: HTTP ' + m.group(1)),
