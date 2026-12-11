@@ -76,8 +76,15 @@ class FileTransport:
         self.executor = executor
 
     def request(self, method, identifier, token, timeout, body=None):
-        cls = http.client.HTTPSConnection if self.origin.scheme == 'wss' else http.client.HTTPConnection
-        conn = cls(self.origin.hostname, self.origin.port, timeout=timeout)
+        if self.origin.scheme == 'wss':
+            try:
+                from .core import tls_context
+            except ImportError:
+                from core import tls_context
+            conn = http.client.HTTPSConnection(self.origin.hostname, self.origin.port, timeout=timeout,
+                                               context=tls_context())
+        else:
+            conn = http.client.HTTPConnection(self.origin.hostname, self.origin.port, timeout=timeout)
         try:
             conn.request(method, '/api/device-transfers/' + identifier, body=body,
                          headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/octet-stream',

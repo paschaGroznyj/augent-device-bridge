@@ -27,6 +27,12 @@ EXACT = {
         'Подключение отклонено: токен истёк или отозван, либо с ним уже подключено другое устройство.',
     'TLS certificate verification failed. Check Windows clock, certificate chain and HTTPS inspection; do not disable TLS verification.':
         'Не удалось проверить сертификат сервера. Проверьте часы Windows и HTTPS-фильтры антивируса или прокси.',
+    'TLS certificate is not valid for the current date. Check Windows date, time and time zone.':
+        'Сертификат сервера не подходит по дате. Проверьте дату, время и часовой пояс Windows.',
+    'TLS certificate issuer is not trusted. An antivirus or proxy may be replacing the certificate (HTTPS inspection).':
+        'Издатель сертификата не доверенный. Возможно, антивирус или прокси подменяет сертификат (HTTPS-проверка).',
+    'TLS certificate does not match the server name. Check server URL, proxy or DNS.':
+        'Сертификат не совпадает с адресом сервера. Проверьте адрес, прокси и DNS.',
     'TLS handshake interrupted or failed. Check server TLS and network/HTTPS inspection.':
         'Защищённое соединение прервано. Проверьте сеть и HTTPS-фильтры.',
     'Proxy connection failed. Check HTTP_PROXY/HTTPS_PROXY/ALL_PROXY settings and proxy availability.':

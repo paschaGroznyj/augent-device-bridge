@@ -32,10 +32,38 @@ def valid_notification_text(value) -> bool:
 
 USER_AGENT = 'AuGent-Device-Bridge/0.1'
 
+_TLS_CTX = None
+
+
+def tls_context() -> ssl.SSLContext:
+    """Verifying TLS context: Windows/OS trust store plus the bundled certifi roots.
+
+    Python on Windows sees only roots already present in the local store, and Windows
+    fills that store lazily, so a fresh laptop may lack ISRG Root X1 (Let's Encrypt).
+    certifi closes that gap; the OS store keeps corporate/antivirus roots working.
+    Verification is never disabled."""
+    global _TLS_CTX
+    if _TLS_CTX is None:
+        ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH)
+        try:
+            import certifi
+            ctx.load_verify_locations(cafile=certifi.where())
+        except Exception:
+            pass
+        _TLS_CTX = ctx
+    return _TLS_CTX
+
 
 def connection_diagnostic(exc: Exception) -> str:
     """Fixed safe messages only: never echo exceptions, headers or credentials."""
     if isinstance(exc, ssl.SSLCertVerificationError):
+        code = getattr(exc, 'verify_code', None)
+        if code in (9, 10):  # X509_V_ERR_CERT_NOT_YET_VALID / CERT_HAS_EXPIRED
+            return 'TLS certificate is not valid for the current date. Check Windows date, time and time zone.'
+        if code in (19, 20, 21):  # self-signed in chain / unable to get local issuer
+            return 'TLS certificate issuer is not trusted. An antivirus or proxy may be replacing the certificate (HTTPS inspection).'
+        if code == 62:  # hostname mismatch
+            return 'TLS certificate does not match the server name. Check server URL, proxy or DNS.'
         return 'TLS certificate verification failed. Check Windows clock, certificate chain and HTTPS inspection; do not disable TLS verification.'
     if isinstance(exc, ssl.SSLError):
         return 'TLS handshake interrupted or failed. Check server TLS and network/HTTPS inspection.'
@@ -385,7 +413,7 @@ class BridgeClient:
                         self.url, header={'Authorization': 'Bearer ' + self._token,
                                           'User-Agent': USER_AGENT},
                         timeout=5, suppress_origin=True, redirect_limit=0,
-                        enable_multithread=True)
+                        enable_multithread=True, sslopt={'context': tls_context()})
                     if ws.getstatus() != 101:
                         self._emit('error', 'WebSocket upgrade refused (HTTP ' + str(ws.getstatus()) + '). Check redirect, exact nginx location and Authentik bypass on this path only.')
                         break
