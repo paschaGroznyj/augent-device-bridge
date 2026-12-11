@@ -15,6 +15,7 @@ const ICON = {
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   server: '<rect x="3" y="4" width="18" height="7" rx="2.5"/><rect x="3" y="13" width="18" height="7" rx="2.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
   cursor: '<path d="M5 3.5l13.5 6.3-5.6 1.9-1.9 5.6z"/><path d="M13.2 13.2l5.3 5.3"/>',
+  shield: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M9 12l2 2 4-4"/>',
   key: '<circle cx="8" cy="15" r="4"/><path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2"/>',
 };
 const svg = (p: string, cls = '') =>
@@ -26,59 +27,81 @@ const STATUS: Record<Status, string> = {
 };
 const MODE: Record<string, string> = { workspace: 'Только рабочая папка', full: 'Полный доступ' };
 
+// Разделы как в профиле chat-app: слева меню, справа открыт один раздел.
+const SECTIONS = [
+  { id: 'conn', icon: ICON.server, label: 'Подключение' },
+  { id: 'perm', icon: ICON.shield, label: 'Разрешения' },
+  { id: 'msgs', icon: ICON.bell, label: 'Сообщения' },
+  { id: 'log', icon: ICON.list, label: 'Журнал' },
+] as const;
+type SectionId = typeof SECTIONS[number]['id'];
+
 const app = document.getElementById('app')!;
 app.innerHTML = `
-<header class="hd">
-  <div class="hd__logo">${svg(ICON.plug)}</div>
-  <div class="hd__t"><h1>Device Bridge</h1><p>Подключение этого компьютера к AuGent</p></div>
-  <div class="pill" id="st" data-s="stopped"><i></i><span>Не подключено</span></div>
-</header>
-<main class="grid">
-    <article class="card card--conn">
-      <h2 class="card__h">${svg(ICON.server)}Подключение</h2>
-      <form id="f" autocomplete="off" novalidate>
-        <label class="fld"><span>Сервер</span>
-          <input id="url" class="inp" type="url" spellcheck="false" />
-        </label>
-        <label class="fld"><span>Токен устройства</span>
-          <span class="inp-w" id="tok-w">
-            <input id="tok" class="inp inp--mono" type="password" spellcheck="false" placeholder="Вставьте токен (Ctrl+V)" />
-            <button type="button" class="ib" id="tok-eye" data-tip="Показать токен" aria-label="Показать токен">${svg(ICON.eye)}</button>
-            <button type="button" class="ib" id="tok-clr" data-tip="Очистить" aria-label="Очистить токен">${svg(ICON.x)}</button>
-          </span>
-        </label>
-        <p class="err" id="err" role="alert" hidden></p>
-        <button class="btn btn--pri" id="go" type="submit">Подключить</button>
-        <p class="hint">Токен действует на одно подключение. После отключения вставьте новый.</p>
-      </form>
-    </article>
-    <article class="card card--exec">
-      <div class="row">
-        <h2 class="card__h">${svg(ICON.term)}Команды агента</h2>
-        <button type="button" class="sw" id="ex" role="switch" aria-checked="false" aria-label="Разрешить команды агента"><i></i></button>
+<div class="shell">
+  <div class="side__hd">
+    <span class="brand-logo" role="img" aria-label="AuGent"></span>
+    <span class="side__app">Device Bridge</span>
+  </div>
+  <nav class="nav" id="nav" role="tablist" aria-label="Разделы">
+    ${SECTIONS.map((x, i) => `<button type="button" class="nav-i${i ? '' : ' on'}" role="tab" id="tab-${x.id}" data-sec="${x.id}"
+      aria-controls="sec-${x.id}" aria-selected="${!i}" tabindex="${i ? -1 : 0}" title="${x.label}">${svg(x.icon)}<span>${x.label}</span>${
+      x.id === 'msgs' ? '<b class="nav-cnt" id="mc" hidden></b>' : x.id === 'perm' ? '<i class="nav-live" id="nav-live" hidden></i>' : ''}</button>`).join('')}
+  </nav>
+  <div class="side__ft">
+    <div class="pill" id="st" data-s="stopped"><i></i><span>Не подключено</span></div>
+    <span class="ver" id="ver"></span>
+  </div>
+  <main class="body" id="body">
+    <section class="sec sec--conn on" id="sec-conn" data-sec="conn" role="tabpanel" aria-labelledby="tab-conn">
+      <div class="sec__t"><h2 class="sec__h">Подключение</h2><p class="sec__d">Подключение этого компьютера к AuGent</p></div>
+      <div class="pc card--conn">
+        <form id="f" autocomplete="off" novalidate>
+          <label class="fld"><span>Сервер</span>
+            <input id="url" class="inp" type="url" spellcheck="false" />
+          </label>
+          <label class="fld"><span>Токен устройства</span>
+            <span class="inp-w" id="tok-w">
+              <input id="tok" class="inp inp--mono" type="password" spellcheck="false" placeholder="Вставьте токен (Ctrl+V)" />
+              <button type="button" class="ib" id="tok-eye" data-tip="Показать токен" aria-label="Показать токен">${svg(ICON.eye)}</button>
+              <button type="button" class="ib" id="tok-clr" data-tip="Очистить" aria-label="Очистить токен">${svg(ICON.x)}</button>
+            </span>
+          </label>
+          <p class="err" id="err" role="alert" hidden></p>
+          <button class="btn btn--pri" id="go" type="submit">Подключить</button>
+        </form>
       </div>
-      <p class="desc" id="ex-d">Агент сможет запускать команды и работать с файлами на этом компьютере.</p>
-      <dl class="kv" id="kv"></dl>
-      <div class="sub" id="pt-box">
-        <div class="row">
-          <h3 class="sub__h">${svg(ICON.cursor)}Управление курсором</h3>
+      <p class="sec__note">Токен действует на одно подключение. После отключения вставьте новый.</p>
+    </section>
+    <section class="sec sec--perm" id="sec-perm" data-sec="perm" role="tabpanel" aria-labelledby="tab-perm" hidden>
+      <div class="sec__t"><h2 class="sec__h">Разрешения</h2><p class="sec__d">Что агент может делать на этом компьютере</p></div>
+      <div class="pc card--exec">
+        <div class="pr">
+          <span class="pr__ic">${svg(ICON.term)}</span>
+          <div class="pr__t"><b>Команды агента</b><p class="desc" id="ex-d">Агент сможет запускать команды и работать с файлами на этом компьютере.</p></div>
+          <button type="button" class="sw" id="ex" role="switch" aria-checked="false" aria-label="Разрешить команды агента"><i></i></button>
+        </div>
+        <div class="pr" id="pt-box">
+          <span class="pr__ic">${svg(ICON.cursor)}</span>
+          <div class="pr__t"><b>Управление курсором</b><p class="desc" id="pt-d"></p></div>
           <button type="button" class="sw" id="pt" role="switch" aria-checked="false" aria-label="Разрешить агенту управлять курсором"><i></i></button>
         </div>
-        <p class="desc" id="pt-d"></p>
       </div>
-    </article>
-    <article class="card card--msgs">
-      <h2 class="card__h">${svg(ICON.bell)}Сообщения от агента <b class="cnt" id="mc" hidden></b></h2>
-      <ul class="msgs" id="msgs"></ul>
-    </article>
-    <article class="card card--log">
-      <div class="row">
-        <h2 class="card__h">${svg(ICON.list)}Журнал</h2>
-        <button type="button" class="btn btn--ghost btn--sm" id="clr">${svg(ICON.trash)}Очистить</button>
-      </div>
-      <ol class="log" id="log"></ol>
-    </article>
-</main>`;
+      <h3 class="sec__sub">Параметры</h3>
+      <div class="pc"><dl class="kv" id="kv"></dl></div>
+      <p class="sec__note">Режим и папка задаются в <code>config.json</code> рядом с программой.</p>
+    </section>
+    <section class="sec sec--fill" id="sec-msgs" data-sec="msgs" role="tabpanel" aria-labelledby="tab-msgs" hidden>
+      <div class="sec__t"><h2 class="sec__h">Сообщения от агента</h2><p class="sec__d">Уведомления, которые агент присылает на этот компьютер</p></div>
+      <div class="pc pc--fill card--msgs"><ul class="msgs" id="msgs"></ul></div>
+    </section>
+    <section class="sec sec--fill" id="sec-log" data-sec="log" role="tabpanel" aria-labelledby="tab-log" hidden>
+      <div class="sec__t sec__t--row"><div><h2 class="sec__h">Журнал</h2><p class="sec__d">Подключение, команды и ошибки за этот запуск</p></div>
+        <button type="button" class="btn btn--ghost btn--sm" id="clr">${svg(ICON.trash)}Очистить</button></div>
+      <div class="pc pc--fill card--log"><ol class="log" id="log"></ol></div>
+    </section>
+  </main>
+</div>`;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const url = $<HTMLInputElement>('url'), tok = $<HTMLInputElement>('tok');
@@ -116,7 +139,28 @@ function addMsgs(items: Message[]) {
     setTimeout(() => li.classList.remove('msg--new'), 1200);
   }
   while (msgsEl.children.length > MAX_MSG) msgsEl.lastElementChild!.remove();
-  const c = $('mc'); c.textContent = String(msgsEl.querySelectorAll('.msg').length); c.hidden = false;
+  if (current !== 'msgs') { unread += items.length; syncUnread(); }
+}
+
+// Непрочитанные: счётчик на пункте меню, сбрасывается при открытии раздела.
+let unread = 0;
+function syncUnread() { const c = $('mc'); c.textContent = unread > 99 ? '99+' : String(unread); c.hidden = !unread; }
+
+let current: SectionId = 'conn';
+function showTab(id: SectionId, focus = false) {
+  current = id;
+  for (const b of document.querySelectorAll<HTMLButtonElement>('.nav-i')) {
+    const on = b.dataset.sec === id;
+    b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1;
+    if (on && focus) b.focus();
+  }
+  for (const sec of document.querySelectorAll<HTMLElement>('.sec')) {
+    const on = sec.dataset.sec === id;
+    sec.hidden = !on; sec.classList.toggle('on', on);
+  }
+  $('body').scrollTop = 0;
+  if (id === 'msgs') { unread = 0; syncUnread(); }
+  if (id === 'log') logEl.scrollTop = logEl.scrollHeight;
 }
 
 function emptyMsgs() {
@@ -145,7 +189,7 @@ function render(s: State) {
     <dt>Папка</dt><dd class="mono" title="${esc(e.workspace || '')}">${esc(midPath(e.workspace || '—'))}</dd>
     <dt>Оболочка</dt><dd class="mono">${esc(e.shell || '—')}</dd>` : '';
   renderPointer(s);
-  if (s.status !== prevStatus && s.status === 'unauthorized') showErr('Сервер не принял токен: он истёк, отозван или уже используется. Получите новый.');
+  if (s.status !== prevStatus && s.status === 'unauthorized') { showTab('conn'); showErr('Сервер не принял токен: он истёк, отозван или уже используется. Получите новый.'); }
   prevStatus = s.status;
 }
 
@@ -163,6 +207,7 @@ function renderPointer(s: State) {
   pt.setAttribute('aria-checked', String(on));
   const box = $('pt-box');
   box.classList.toggle('is-live', on && p.active);
+  $('nav-live').hidden = !(on && p.active);
   // blocked содержит только наши литералы (с <code>), без данных от сервера.
   $('pt-d').innerHTML = blocked
     || (on && p.active ? '<b class="live"><i></i>Агент двигает мышь</b>Двиньте мышь, чтобы остановить агента.'
@@ -193,6 +238,19 @@ function midPath(p: string, max = 52) {
 async function boot() {
   const api = await ready();
   emptyMsgs();
+  api.version().then((v) => { $('ver').textContent = 'v' + v; }).catch(() => {});
+  const nav = $('nav'), ids = SECTIONS.map((x) => x.id);
+  nav.addEventListener('click', (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('.nav-i');
+    if (b) showTab(b.dataset.sec as SectionId);
+  });
+  // стрелки по меню, как у role=tablist
+  nav.addEventListener('keydown', (ev) => {
+    const d = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[ev.key];
+    const i = ids.indexOf(current);
+    if (d) { ev.preventDefault(); showTab(ids[(i + d + ids.length) % ids.length], true); }
+    else if (ev.key === 'Home' || ev.key === 'End') { ev.preventDefault(); showTab(ids[ev.key === 'Home' ? 0 : ids.length - 1], true); }
+  });
   url.addEventListener('input', () => { urlTouched = true; });
   $('tok-eye').addEventListener('click', () => {
     const show = tok.type === 'password'; tok.type = show ? 'text' : 'password';
