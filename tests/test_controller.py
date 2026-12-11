@@ -46,7 +46,7 @@ def make(tmp_path):
 def test_connect_online_messages_disconnect(tmp_path):
     c = make(tmp_path)
     assert c.connect('https://example.org', 'tok')['ok']
-    assert wait(lambda: c.state()['status'] == 'online')
+    assert wait(lambda: c.state()['status'] == 'online' and c.state()['messages'])
     s = c.state()
     assert [m['text'] for m in s['messages']] == ['привет']
     assert c.state(s['cursor'])['messages'] == []
