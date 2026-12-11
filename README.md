@@ -22,7 +22,7 @@ python -m device_bridge                    # настоящее окно (Window
 ```
 
 ## Сборка exe
-Собирается только на Windows. Workflow лежит в `ci/build-windows.yml`: чтобы включить, перенесите его в `.github/workflows/` (нужен токен со scope `workflow`).
+Собирается только на Windows. Сборка идёт в GitHub Actions (`.github/workflows/build-windows.yml`): по тегу `v*` или вручную (Run workflow). Готовый архив — в артефактах запуска `DeviceBridge-win64`.
 ```powershell
 cd ui; npm ci; npm run build; cd ..
 pip install -r requirements-dev.txt
