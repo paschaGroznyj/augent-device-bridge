@@ -502,3 +502,16 @@ def test_summary_shows_mods():
 ])
 def test_x11_key_names(keys, name):
     assert P.parse_keys(keys)['name'] == name
+
+
+def test_job_key_and_mods_pass_core_validation(client):
+    """core.py проверяет скрипт для журнала; run() должен получать сырой скрипт,
+    иначе разобранные key/mods (dict) не проходят вторую проверку."""
+    c, cfg = client
+    cfg.data['mode'] = 'full'; cfg.set_exec_enabled(True); cfg.set_pointer_enabled(True)
+    c._pointer = P.Pointer(backend=ModBackend(), sleep=lambda s: None)
+    res, _ = _job(c, WS(), [{'op': 'key', 'keys': 'ctrl+z'},
+                            {'op': 'click', 'x': 10, 'y': 20, 'mods': 'shift'},
+                            {'op': 'type', 'text': 'ab'}])
+    assert res['status'] == 'ok', res['output']
+    assert ('hotkey', (0x11,), 0x5A, False) in c._pointer.backend.events

@@ -357,7 +357,9 @@ class BridgeClient:
                 text = summary(steps)
                 self._emit('pointer', True)
                 self._emit('log', 'Agent controls the pointer: ' + text)
-                out = self._pointer_runner().run(steps)
+                # run() validates on its own; pass the raw script: parsed steps
+                # (key/mods become dicts) do not pass validate() a second time.
+                out = self._pointer_runner().run(msg.get('actions'))
                 status = 'ok'
                 result = {'status': 'ok', 'output': json.dumps(out), 'exit_code': 0}
             except PointerError as exc:
