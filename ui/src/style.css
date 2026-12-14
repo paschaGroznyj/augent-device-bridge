@@ -102,6 +102,10 @@ button { font: inherit; color: inherit; }
   background: var(--surface2); color: var(--text-secondary); transition: background .18s, color .18s; }
 .pr__t b { display: block; font-size: 13.5px; font-weight: 600; line-height: 1.35; }
 .pr__t .desc { margin: 2px 0 0; }
+/* Предупреждение у режима «Везде, кроме защищённых»: тихий, но заметный. */
+.desc--warn { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; font-size: 12px; line-height: 1.45;
+  color: var(--text-primary); background: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
 .pr .sw { margin-top: 4px; }
 .pr:has(.sw[aria-checked="true"]) .pr__ic { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
 

@@ -72,6 +72,7 @@ class Controller:
                     'commands': bool(cfg and cfg.data['commands_enabled']),
                     'files': bool(cfg and cfg.data['files_enabled']),
                     'files_scope': cfg.data['files_scope'] if cfg else None,
+                    'commands_scope': cfg.data['commands_scope'] if cfg else None,
                     'screen': bool(cfg and cfg.data['screen_enabled']),
                     'screen_supported': screenshot_available(),
                     'workspace': str(cfg.workspace) if cfg else None,
@@ -244,6 +245,18 @@ class Controller:
             except Exception:
                 return {'ok': False}
             self._add_log('status', 'Файлы: ' + ('все, кроме защищённых' if scope == 'all' else 'только рабочая папка'))
+            return {'ok': True}
+
+    def set_commands_scope(self, scope: str) -> dict:
+        with self._lock:
+            if self._config is None:
+                return {'ok': False}
+            try:
+                self._config.set_commands_scope(scope)
+                self._refresh_client()
+            except Exception:
+                return {'ok': False}
+            self._add_log('status', 'Команды: ' + ('везде, кроме защищённых' if scope == 'all' else 'только рабочая папка'))
             return {'ok': True}
 
     def set_workspace(self, path) -> dict:

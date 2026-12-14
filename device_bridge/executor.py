@@ -12,8 +12,12 @@ Override with the DEVICE_BRIDGE_CONFIG environment variable.
 Keys (all written by the desktop UI, "Разрешения" section):
 * exec_enabled     - master switch "Доступ к компьютеру", false by default.
                      Everything below works only while it is on.
-* commands_enabled - shell commands. cwd is always inside workspace_dir and
-                     paths written in the command text must stay inside it.
+* commands_enabled - shell commands.
+* commands_scope   - "workspace" (default): cwd is inside workspace_dir and
+                     paths written in the command text must stay inside it;
+                     "all": cwd and paths anywhere except protected paths.
+                     The UI shows a warning: with "all" a command can do
+                     anything the user account can.
 * files_enabled    - file_download / file_upload.
 * files_scope      - "all": any file except protected paths;
                      "workspace": only inside workspace_dir.
@@ -56,6 +60,7 @@ MAX_PARALLEL = 2
 AUDIT_MAX_BYTES = 1024 * 1024
 SHELLS = ('auto', 'powershell', 'cmd', 'bash', 'zsh', 'sh')
 FILES_SCOPES = ('all', 'workspace')
+COMMANDS_SCOPES = ('workspace', 'all')
 BOOL_KEYS = ('exec_enabled', 'commands_enabled', 'files_enabled', 'screen_enabled', 'pointer_enabled')
 IS_WINDOWS = sys.platform == 'win32'
 
@@ -126,6 +131,7 @@ def _default_config(cfg_dir: Path) -> dict:
         'commands_enabled': True,
         'files_enabled': True,
         'files_scope': 'all',
+        'commands_scope': 'workspace',
         'screen_enabled': False,
         'pointer_enabled': False,
         'workspace_dir': str(default_workspace()),
@@ -169,6 +175,8 @@ class ExecConfig:
                 data[key] = False
         if data['files_scope'] not in FILES_SCOPES:
             data['files_scope'] = 'workspace'
+        if data['commands_scope'] not in COMMANDS_SCOPES:
+            data['commands_scope'] = 'workspace'
         if data['shell'] not in SHELLS:
             data['shell'] = 'auto'
         if (type(data['max_timeout']) is not int
@@ -214,6 +222,16 @@ class ExecConfig:
             raise ValueError('unknown scope')
         self.data['files_scope'] = scope
         self.save()
+
+    def set_commands_scope(self, scope: str) -> None:
+        if scope not in COMMANDS_SCOPES:
+            raise ValueError('unknown scope')
+        self.data['commands_scope'] = scope
+        self.save()
+
+    @property
+    def commands_scope(self) -> str:
+        return self.data['commands_scope']
 
     def check_workspace(self, text) -> Path:
         """Validate a folder chosen in the UI; raises PolicyError with a user message."""
@@ -436,6 +454,12 @@ def _kill_tree(proc: subprocess.Popen) -> None:
             pass
 
 
+_ONLY_WS = 'Commands are limited to the working folder'
+# Refusal text is read by the agent: say what exists and what the user can switch.
+_HOW_TO_WIDEN = ('For files elsewhere use file operations (get/send file). To run commands outside it the user '
+                 'must switch "Команды" to "Везде, кроме защищённых" in the AuGent Device Bridge window.')
+
+
 class Executor:
     """Runs one shell command under the local policy. Thread-safe."""
 
@@ -455,15 +479,22 @@ class Executor:
             raise PolicyError('Shell commands are turned off on this device (file operations may still work)')
         if not isinstance(command, str) or not command.strip() or len(command) > MAX_COMMAND or '\x00' in command:
             raise PolicyError('Invalid command')
-        cwd = self.safe_path(cwd_text, directory=True, scope='workspace')
+        everywhere = cfg.commands_scope == 'all'
+        try:
+            cwd = self.safe_path(cwd_text, directory=True, scope='all' if everywhere else 'workspace')
+        except PolicyError as exc:
+            if not everywhere and str(exc) == 'Path is outside the workspace folder':
+                raise PolicyError(_ONLY_WS + ' (cwd outside it). ' + _HOW_TO_WIDEN) from None
+            raise
         blocked = cfg.blocked
         hit = referenced_blocked_path(command, cwd, blocked)
         if hit is not None:
             raise PolicyError('Command references a protected folder ' + str(hit))
-        out = referenced_outside(command, cwd, cfg.workspace)
-        if out is not None:
-            raise PolicyError('Commands run only inside the working folder ' + str(cfg.workspace)
-                              + '; path outside it: ' + out[:200] + '. Use file operations for other files.')
+        if not everywhere:
+            out = referenced_outside(command, cwd, cfg.workspace)
+            if out is not None:
+                raise PolicyError(_ONLY_WS + ' ' + str(cfg.workspace) + '; path outside it: ' + out[:200]
+                                  + '. ' + _HOW_TO_WIDEN)
         if not cwd.is_dir():
             raise PolicyError('cwd does not exist: ' + str(cwd))
         return cwd
