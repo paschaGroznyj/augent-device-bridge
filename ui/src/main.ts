@@ -104,7 +104,12 @@ app.innerHTML = `
       <div class="pc perms" id="perms">
         <div class="pr" id="cm-box">
           <span class="pr__ic">${svg(ICON.term)}</span>
-          <div class="pr__t"><b>Команды</b><p class="desc" id="cm-d"></p></div>
+          <div class="pr__t"><b>Команды</b><p class="desc" id="cm-d"></p>
+            <div class="seg" id="cm-scope" role="radiogroup" aria-label="Где можно запускать команды">
+              <button type="button" role="radio" data-v="all">Везде, кроме защищённых</button>
+              <button type="button" role="radio" data-v="workspace">Только рабочая папка</button>
+            </div>
+            <p class="desc desc--warn" id="cm-w" hidden>Команда сможет сделать в системе всё, что может ваша учётная&nbsp;запись: менять и удалять файлы, запускать программы. Защищённые папки по-прежнему закрыты, а проверка путей в тексте не остановит намеренно замаскированный путь.</p></div>
           <button type="button" class="sw" id="cm" role="switch" aria-checked="false" aria-label="Разрешить команды"><i></i></button>
         </div>
         <div class="pr" id="fl-box">
@@ -250,7 +255,7 @@ function renderPerms(s: State) {
   };
   // Итог одной фразой: что агент может прямо сейчас.
   const list = [
-    can.cm && 'запускать команды в рабочей папке',
+    can.cm && (e.commands_scope === 'all' ? 'запускать команды везде, кроме защищённых папок' : 'запускать команды в рабочей папке'),
     can.fl && (e.files_scope === 'all' ? 'забирать и класть файлы, кроме защищённых' : 'забирать и класть файлы только в рабочей папке'),
     can.sc && 'делать снимки экрана',
     can.pt && 'управлять мышью и клавиатурой',
@@ -265,8 +270,19 @@ function renderPerms(s: State) {
 
   setSw(cm, e.commands, master);
   const sh = ({ powershell: 'PowerShell', pwsh: 'PowerShell', cmd: 'cmd', bash: 'Bash', sh: 'sh' } as Record<string, string>)[e.shell || ''] || 'Оболочка';
-  $('cm-d').textContent = 'Агент может запускать команды ' + sh + ' в рабочей папке. Команду с путём за её пределами клиент отклонит. Не дольше '
-    + (e.max_timeout || 120) + '\u00a0секунд на команду.';
+  const cmAll = e.commands_scope === 'all';
+  $('cm-d').textContent = (cmAll
+    ? 'Агент может запускать команды ' + sh + ' в любой папке, кроме защищённых. По умолчанию они стартуют в рабочей папке.'
+    : 'Агент может запускать команды ' + sh + ' в рабочей папке. Команду с путём за её пределами клиент отклонит.')
+    + ' Не\u00a0дольше ' + (e.max_timeout || 120) + '\u00a0секунд на команду.';
+  $('cm-w').hidden = !(cmAll && master && e.commands);
+  const cseg = $('cm-scope');
+  cseg.classList.toggle('is-off', !master || !e.commands);
+  for (const b of cseg.querySelectorAll<HTMLButtonElement>('button')) {
+    const on = b.dataset.v === e.commands_scope;
+    b.setAttribute('aria-checked', String(on)); b.tabIndex = on ? 0 : -1;
+    b.disabled = !master || !e.commands;
+  }
 
   setSw(fl, e.files, master);
   $('fl-d').textContent = (e.files_scope === 'all'
@@ -372,20 +388,22 @@ async function boot() {
       tick();
     });
   }
-  const seg = $('fl-scope');
-  seg.addEventListener('click', async (ev) => {
-    const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
-    if (!b || b.disabled || b.getAttribute('aria-checked') === 'true') return;
-    await api.set_files_scope(b.dataset.v!);
-    tick();
-  });
-  seg.addEventListener('keydown', (ev) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) return;
-    ev.preventDefault();
-    const bs = [...seg.querySelectorAll<HTMLButtonElement>('button')];
-    const next = bs[(bs.findIndex((x) => x.getAttribute('aria-checked') === 'true') + 1) % bs.length];
-    next.focus(); next.click();
-  });
+  for (const [id, set] of [['fl-scope', api.set_files_scope], ['cm-scope', api.set_commands_scope]] as const) {
+    const seg = $(id);
+    seg.addEventListener('click', async (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('button');
+      if (!b || b.disabled || b.getAttribute('aria-checked') === 'true') return;
+      await set(b.dataset.v!);
+      tick();
+    });
+    seg.addEventListener('keydown', (ev) => {
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(ev.key)) return;
+      ev.preventDefault();
+      const bs = [...seg.querySelectorAll<HTMLButtonElement>('button')];
+      const next = bs[(bs.findIndex((x) => x.getAttribute('aria-checked') === 'true') + 1) % bs.length];
+      next.focus(); next.click();
+    });
+  }
   $('ws-pick').addEventListener('click', async () => {
     const r = await api.choose_folder();
     showWsErr(r.ok || r.cancelled ? '' : r.error || 'Не удалось выбрать папку.');

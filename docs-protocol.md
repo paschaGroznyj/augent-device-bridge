@@ -220,13 +220,22 @@ Path policy lives in a local config, created on first start:
 Fields: the toggles above; `workspace_dir` (default `~/AuGent-Workspace`, chosen in the
 window; a drive root or a folder containing protected data is rejected); `files_scope`
 (`all` = any file except protected, `workspace` = only inside `workspace_dir`);
+`commands_scope` (see below);
 `blocked_paths` (extra protected paths; built-in ones — system folders, `.ssh`, `.aws`,
 `.kube`, `.docker`, browser and messenger profiles, the config and client folders —
 cannot be removed); `shell`, `max_timeout`. An old config with `mode` is migrated:
 `full` → `files_scope=all` + screenshots on, `workspace` → `files_scope=workspace`.
 
-Shell commands always run with cwd inside `workspace_dir`; a command whose text
-references a path outside it (`C:\x`, `..\`, `cd ..`, `$HOME`, `%APPDATA%`) is rejected. Every command is written to `exec-audit.log`
+`commands_scope` (segment under **Команды**, default `workspace`):
+
+- `workspace` — cwd must be inside `workspace_dir`; a command whose text references a path
+  outside it (`C:\x`, `..\`, `cd ..`, `$HOME`, `%APPDATA%`) is rejected with exit 126.
+  The refusal text tells the agent to use file operations or ask the user to switch scope.
+- `all` («Везде, кроме защищённых») — cwd and paths anywhere except protected paths; the
+  default cwd is still `workspace_dir`. The window shows a warning: a command can do anything
+  the user account can. Protected paths are still checked in cwd and command text.
+
+An unknown `commands_scope` in the config falls back to `workspace`. Every command is written to `exec-audit.log`
 next to the config (command, cwd, exit code; output is not logged).
 
 The path check catches mistakes and direct references, not deliberately obfuscated

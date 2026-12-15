@@ -68,6 +68,9 @@ class Api:
     def set_files_scope(self, scope):
         return self._c.set_files_scope(str(scope))
 
+    def set_commands_scope(self, scope):
+        return self._c.set_commands_scope(str(scope))
+
     def choose_folder(self):
         """Native folder dialog; the path never comes from page script."""
         if self._picker is None:

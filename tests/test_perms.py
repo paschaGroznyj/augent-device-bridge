@@ -93,3 +93,30 @@ def test_capabilities_follow_toggles(env):
     assert 'files' not in c.capabilities()
     cfg.set_exec_enabled(False)
     assert c.capabilities() == ['ping', 'notify']
+
+
+def test_commands_scope_all_except_protected(env):
+    cfg, ex, home, ws = env
+    assert cfg.commands_scope == 'workspace'
+    with pytest.raises(PolicyError, match='Везде, кроме защищённых'):
+        ex.check('type ' + str(home / 'Docs' / 'a.txt'), None)
+    cfg.set_commands_scope('all')
+    assert cfg.commands_scope == 'all'
+    # пути вне рабочей папки и cwd вне её теперь разрешены
+    assert ex.check('type ' + str(home / 'Docs' / 'a.txt'), None) == ws.resolve()
+    assert ex.check('dir', str(home / 'Docs')) == (home / 'Docs').resolve()
+    # защищённые папки остаются под запретом и в команде, и как cwd
+    with pytest.raises(PolicyError, match='protected'):
+        ex.check('type ' + str(home / '.ssh' / 'id_rsa'), None)
+    with pytest.raises(PolicyError):
+        ex.check('dir', str(home / '.ssh'))
+    with pytest.raises(ValueError):
+        cfg.set_commands_scope('full')
+
+
+def test_commands_scope_persists_and_bad_value_falls_back(tmp_path):
+    p = tmp_path / 'c.json'
+    c = ExecConfig(p); c.set_commands_scope('all')
+    assert ExecConfig(p).commands_scope == 'all'
+    p.write_text(json.dumps({'commands_scope': 'full'}))
+    assert ExecConfig(p).commands_scope == 'workspace'

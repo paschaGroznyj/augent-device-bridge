@@ -30,7 +30,10 @@ srv = subprocess.Popen([sys.executable, 'dev/serve.py', '--fake', '--port', '182
                        + sum((['--pick', x] for x in picks * 2), []),
                        env={**__import__('os').environ, 'HOME': str(home), 'USERPROFILE': str(home)})
 try:
-    time.sleep(1.5)
+    import socket
+    for _ in range(100):  # ждём, пока dev-сервер поднимет порт
+        try: socket.create_connection(('127.0.0.1', 18234), 0.2).close(); break
+        except OSError: time.sleep(0.1)
     with sync_playwright() as p:
         b = p.chromium.launch()
         for w, h in ((860, 1700), (720, 2300)):
@@ -55,6 +58,14 @@ try:
             if 'снимки' in d: BAD.append(tag + ' screen on by default')
             BAD += [f'{tag} on {x}' for x in pg.evaluate(GEO)]
             shot('2_on')
+            # команды: везде, кроме защищённых
+            pg.click('#cm-scope [data-v="all"]'); pg.wait_for_selector('#cm-scope [data-v="all"][aria-checked="true"]')
+            if pg.is_hidden('#cm-w'): BAD.append(tag + ' no warning for cm all')
+            if 'в любой папке' not in pg.inner_text('#cm-d'): BAD.append(tag + ' cm-d ' + pg.inner_text('#cm-d'))
+            BAD += [f'{tag} cmall {x}' for x in pg.evaluate(GEO)]
+            shot('2b_cm_all')
+            pg.click('#cm-scope [data-v="workspace"]'); pg.wait_for_selector('#cm-scope [data-v="workspace"][aria-checked="true"]')
+            if not pg.is_hidden('#cm-w'): BAD.append(tag + ' warning stays')
             # снимки + курсор, рабочая папка-only
             pg.click('#sc'); pg.wait_for_selector('#sc[aria-checked="true"]')
             pg.click('#pt'); pg.wait_for_selector('#pt[aria-checked="true"]')
