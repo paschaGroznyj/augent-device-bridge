@@ -35,6 +35,54 @@ def screenshot_available():
         return False
 
 
+def _windows():
+    return sys.platform == 'win32'
+
+
+@contextmanager
+def _dpi_aware_thread():
+    """Per-monitor v2 DPI context for the current Windows thread (no-op elsewhere).
+
+    Screenshots and pointer scripts run in worker threads; without this the
+    virtual-screen metrics come back in scaled (DPI-unaware) units.
+    """
+    if not _windows():
+        yield
+        return
+    setter, previous = None, None
+    try:
+        import ctypes
+        setter = getattr(ctypes.windll.user32, 'SetThreadDpiAwarenessContext', None)
+        if setter is not None:
+            setter.argtypes = [ctypes.c_void_p]
+            setter.restype = ctypes.c_void_p
+            previous = setter(ctypes.c_void_p(-4))
+    except Exception:
+        setter, previous = None, None
+    try:
+        yield
+    finally:
+        if setter is not None and previous:
+            try:
+                setter(previous)
+            except Exception:
+                pass
+
+
+def virtual_screen():
+    """Physical-pixel bounds of the virtual desktop (all monitors) on Windows."""
+    if not _windows():
+        return None
+    try:
+        import ctypes
+        with _dpi_aware_thread():
+            metrics = ctypes.windll.user32.GetSystemMetrics
+            return {'left': metrics(76), 'top': metrics(77),
+                    'width': metrics(78), 'height': metrics(79)}
+    except Exception:
+        return None
+
+
 @contextmanager
 def _parent(path):
     """Pin existing POSIX parents, disallow replacement symlinks during I/O.
@@ -74,6 +122,7 @@ class FileTransport:
             from core import normalize_url
         self.origin = urlsplit(normalize_url(server_url))
         self.executor = executor
+        self.width = self.height = None
 
     def request(self, method, identifier, token, timeout, body=None):
         if self.origin.scheme == 'wss':
@@ -184,12 +233,18 @@ class FileTransport:
             raise PolicyError('Screenshot unavailable: install Pillow and enable a graphical desktop/capture permission')
         from PIL import ImageGrab
         try:
-            # Empty xdisplay disables Pillow's Linux external-command fallback.
-            image = ImageGrab.grab(xdisplay='' if sys.platform.startswith('linux') else None)
+            with _dpi_aware_thread():
+                if _windows():
+                    # Whole virtual desktop (all monitors), physical pixels.
+                    image = ImageGrab.grab(all_screens=True)
+                else:
+                    # Empty xdisplay disables Pillow's Linux external-command fallback.
+                    image = ImageGrab.grab(xdisplay='' if sys.platform.startswith('linux') else None)
             try:
                 out = io.BytesIO()
                 image.save(out, format='PNG')
                 data = out.getvalue()
+                self.width, self.height = image.size
             finally:
                 image.close()
         except Exception:
@@ -256,8 +311,13 @@ class FileTransport:
                 self.request('PUT', identifier, token, timeout, data)
             else:
                 raise PolicyError('Unsupported file operation')
-            return {'status': 'ok', 'output': json.dumps({'path': str(path) if path else None,
-                    'size': len(data), 'sha256': digest, 'mime': mime}), 'exit_code': 0}
+            meta = {'path': str(path) if path else None,
+                    'size': len(data), 'sha256': digest, 'mime': mime}
+            if operation == 'screenshot':
+                # Virtual desktop in physical pixels: the agent converts
+                # analysed (possibly downscaled) coordinates via these sizes.
+                meta['width'], meta['height'] = self.width, self.height
+            return {'status': 'ok', 'output': json.dumps(meta), 'exit_code': 0}
         except PolicyError as exc:
             return {'status': 'error', 'output': str(exc), 'exit_code': 1}
         except Exception:
