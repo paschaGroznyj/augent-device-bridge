@@ -27,6 +27,12 @@ Keys (all written by the desktop UI, "Разрешения" section):
                      folder that is, or contains, a protected path.
 * blocked_paths    - extra protected paths on top of the built-in list
                      (system folders, keys, browser profiles, this config).
+* unlocked_paths   - exceptions the user opened in the UI: a whole built-in
+                     protected folder (e.g. the Chrome profile) or a folder /
+                     program inside one (e.g. ...\\Chrome\\Application\\chrome.exe).
+                     An exception only lifts protection; workspace scopes still
+                     apply. The client's own config folder and its exe folder
+                     are never unlockable, so the agent cannot rewrite policy.
 * shell            - "auto" | "powershell" | "cmd" | "bash" | "zsh" | "sh".
 * max_timeout      - upper bound in seconds for one command (1..300).
 Legacy "mode" ("workspace"/"full") is migrated once: full -> files_scope
@@ -125,6 +131,14 @@ def default_blocked_paths(cfg_dir: Path) -> list[str]:
             '/root', '/sys', '/usr', '/var/lib', '/snap'] + common
 
 
+def hard_blocked_paths(cfg_dir: Path) -> list[str]:
+    """Protected paths no exception can open: this config and the client itself."""
+    out = [str(cfg_dir)]
+    if getattr(sys, 'frozen', False):
+        out.append(str(Path(sys.executable).resolve().parent))
+    return out
+
+
 def _default_config(cfg_dir: Path) -> dict:
     return {
         'exec_enabled': False,
@@ -136,6 +150,7 @@ def _default_config(cfg_dir: Path) -> dict:
         'pointer_enabled': False,
         'workspace_dir': str(default_workspace()),
         'blocked_paths': [],
+        'unlocked_paths': [],
         'shell': 'auto',
         'max_timeout': 120,
     }
@@ -187,6 +202,9 @@ class ExecConfig:
         blocked = data['blocked_paths']
         if not isinstance(blocked, list) or any(not isinstance(b, str) or not b.strip() for b in blocked):
             data['blocked_paths'] = []
+        unlocked = data['unlocked_paths']
+        if not isinstance(unlocked, list) or any(not isinstance(u, str) or not u.strip() for u in unlocked):
+            data['unlocked_paths'] = []
         return data
 
     def save(self) -> None:
@@ -245,10 +263,11 @@ class ExecConfig:
             raise PolicyError('Такой папки нет.')
         if path.parent == path:
             raise PolicyError('Корень диска нельзя сделать рабочей папкой.')
+        hit = self.protection(path)
+        if hit is not None:
+            raise PolicyError('Это защищённая папка: ' + str(hit))
         for b in self.blocked:
-            if is_inside(path, b):
-                raise PolicyError('Это защищённая папка: ' + str(b))
-            if is_inside(b, path):
+            if is_inside(b, path) and self.protection(b) is not None:
                 raise PolicyError('В этой папке есть защищённые данные (' + str(b)
                                   + '). Выберите папку поглубже, например Документы\\AuGent.')
         return path
@@ -284,6 +303,72 @@ class ExecConfig:
                 seen.add(_norm(real))
                 out.append(real)
         return out
+
+    @property
+    def hard_blocked(self) -> list[Path]:
+        return [_real(p) for p in hard_blocked_paths(self.path.parent)]
+
+    @property
+    def builtin_blocked(self) -> list[Path]:
+        return [_real(p) for p in default_blocked_paths(self.path.parent)]
+
+    @property
+    def exceptions(self) -> list[Path]:
+        return [_real(p) for p in self.data['unlocked_paths']]
+
+    def protection(self, path: Path) -> Path | None:
+        """The protected path that covers `path`, or None if it is open.
+
+        An exception opens a protected folder only if it lies inside it, so a
+        narrower custom block inside an opened folder still applies.
+        """
+        for h in self.hard_blocked:
+            if is_inside(path, h):
+                return h
+        exceptions = self.exceptions
+        for b in self.blocked:
+            if is_inside(path, b) and not any(is_inside(path, a) and is_inside(a, b) for a in exceptions):
+                return b
+        return None
+
+    def check_exception(self, text) -> Path:
+        """Validate a path the user wants to open; raises PolicyError with a user message."""
+        if not isinstance(text, str) or not text.strip() or '\x00' in text:
+            raise PolicyError('Путь не выбран.')
+        raw = Path(os.path.expanduser(text.strip()))
+        if not raw.is_absolute():
+            raise PolicyError('Нужен полный путь.')
+        path = _real(str(raw))
+        if path.parent == path:
+            raise PolicyError('Целый диск открыть нельзя.')
+        builtin = any(_norm(path) == _norm(b) for b in self.builtin_blocked)
+        if not builtin and not path.exists():
+            raise PolicyError('Такого пути нет.')
+        for h in self.hard_blocked:
+            if is_inside(path, h) or is_inside(h, path):
+                raise PolicyError('Нельзя открыть ' + str(path) + ': здесь настройки и сам Device Bridge.')
+        if not any(is_inside(path, b) for b in self.blocked):
+            raise PolicyError(str(path) + ' и так не защищён.')
+        return path
+
+    def unlock(self, text) -> Path:
+        path = self.check_exception(text)
+        if all(_norm(path) != _norm(a) for a in self.exceptions):
+            self.data['unlocked_paths'] = list(self.data['unlocked_paths']) + [str(path)]
+            self.save()
+        return path
+
+    def lock(self, text) -> bool:
+        """Remove an exception (closing is always allowed). True if something changed."""
+        if not isinstance(text, str) or not text.strip():
+            return False
+        target = _norm(_real(text))
+        keep = [u for u in self.data['unlocked_paths'] if _norm(_real(u)) != target]
+        if len(keep) == len(self.data['unlocked_paths']):
+            return False
+        self.data['unlocked_paths'] = keep
+        self.save()
+        return True
 
 
 def _real(value: str) -> Path:
@@ -383,8 +468,14 @@ def _referenced_paths(command: str, cwd: Path):
         yield token, Path(os.path.realpath(str(candidate)))
 
 
-def referenced_blocked_path(command: str, cwd: Path, blocked: list[Path]) -> Path | None:
+def referenced_blocked_path(command: str, cwd: Path, blocked) -> Path | None:
+    """blocked: a list of protected paths or ExecConfig.protection (honours exceptions)."""
     for _, real in _referenced_paths(command, cwd):
+        if callable(blocked):
+            hit = blocked(real)
+            if hit is not None:
+                return hit
+            continue
         for b in blocked:
             if is_inside(real, b):
                 return b
@@ -486,8 +577,7 @@ class Executor:
             if not everywhere and str(exc) == 'Path is outside the workspace folder':
                 raise PolicyError(_ONLY_WS + ' (cwd outside it). ' + _HOW_TO_WIDEN) from None
             raise
-        blocked = cfg.blocked
-        hit = referenced_blocked_path(command, cwd, blocked)
+        hit = referenced_blocked_path(command, cwd, cfg.protection)
         if hit is not None:
             raise PolicyError('Command references a protected folder ' + str(hit))
         if not everywhere:
@@ -516,7 +606,7 @@ class Executor:
         def allowed(path):
             if scope == 'workspace' and not is_inside(path, workspace):
                 raise PolicyError('Path is outside the workspace folder')
-            if any(is_inside(path, b) for b in cfg.blocked):
+            if cfg.protection(path) is not None:
                 raise PolicyError('Path is inside a protected folder')
             return path
         allowed(workspace)

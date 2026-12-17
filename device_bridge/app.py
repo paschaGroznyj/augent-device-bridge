@@ -80,6 +80,23 @@ class Api:
             return {'ok': False, 'cancelled': True}
         return self._c.set_workspace(path)
 
+    def unlock_builtin(self, path):
+        """Open one entry of the built-in protected list (the path must be on it)."""
+        return self._c.unlock_path(str(path or ''), builtin_only=True)
+
+    def unlock_pick(self, kind):
+        """Native dialog: a folder or a program inside a protected folder."""
+        if self._picker is None:
+            return {'ok': False, 'error': 'Выбор недоступен.'}
+        kind = 'file' if kind == 'file' else 'folder'
+        path = self._picker(None, kind)
+        if not path:
+            return {'ok': False, 'cancelled': True}
+        return self._c.unlock_path(path)
+
+    def lock_path(self, path):
+        return self._c.lock_path(str(path or ''))
+
     def open_folder(self):
         path = self._c.workspace_path()
         if not path or not os.path.isdir(path):
@@ -104,8 +121,13 @@ def main():
     controller = Controller()
     holder = {}
 
-    def pick(current):
-        res = holder['w'].create_file_dialog(webview.FOLDER_DIALOG, directory=current or '')
+    def pick(current, kind='folder'):
+        if kind == 'file':
+            res = holder['w'].create_file_dialog(
+                webview.OPEN_DIALOG, directory=current or '',
+                file_types=('Программы (*.exe;*.bat;*.cmd;*.ps1)', 'Все файлы (*.*)'))
+        else:
+            res = holder['w'].create_file_dialog(webview.FOLDER_DIALOG, directory=current or '')
         return (res[0] if isinstance(res, (list, tuple)) else res) if res else None
 
     window = webview.create_window(

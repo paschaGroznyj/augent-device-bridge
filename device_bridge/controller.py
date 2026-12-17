@@ -79,6 +79,10 @@ class Controller:
                     'shell': self._executor.shell_name() if self._executor else None,
                     'max_timeout': cfg.data['max_timeout'] if cfg else None,
                     'protected': [str(p) for p in cfg.blocked] if cfg else [],
+                    # never unlockable: config folder and the client itself
+                    'hard': [str(p) for p in cfg.hard_blocked] if cfg else [],
+                    # exceptions the user opened (built-in folders or paths inside them)
+                    'unlocked': [str(p) for p in cfg.exceptions] if cfg else [],
                 },
                 'pointer': {
                     # supported: this OS can inject input; enabled: the stored toggle.
@@ -273,6 +277,42 @@ class Controller:
             self._refresh_client()
             self._add_log('status', 'Рабочая папка: ' + str(real))
             return {'ok': True, 'workspace': str(real)}
+
+    def unlock_path(self, path, builtin_only=False) -> dict:
+        """Open a protected folder/program for the agent (user action in the UI).
+
+        builtin_only: the path came from page script, so it must be one of the
+        built-in protected entries shown in the list.
+        """
+        with self._lock:
+            if self._config is None:
+                return {'ok': False, 'error': 'Настройки не загрузились.'}
+            try:
+                if builtin_only and str(path) not in [str(p) for p in self._config.builtin_blocked]:
+                    return {'ok': False, 'error': 'Этого пути нет в списке защищённых.'}
+                real = self._config.unlock(path)
+            except PolicyError as exc:
+                return {'ok': False, 'error': str(exc)}
+            except OSError:
+                self._add_log('error', 'Не удалось сохранить настройки.')
+                return {'ok': False, 'error': 'Не удалось сохранить настройки.'}
+            self._refresh_client()
+            self._add_log('status', 'Открыт доступ: ' + str(real))
+            return {'ok': True, 'path': str(real)}
+
+    def lock_path(self, path) -> dict:
+        with self._lock:
+            if self._config is None:
+                return {'ok': False}
+            try:
+                changed = self._config.lock(path)
+            except OSError:
+                self._add_log('error', 'Не удалось сохранить настройки.')
+                return {'ok': False}
+            if changed:
+                self._refresh_client()
+                self._add_log('status', 'Снова защищено: ' + str(path))
+            return {'ok': True}
 
     def workspace_path(self):
         return str(self._config.workspace) if self._config else None

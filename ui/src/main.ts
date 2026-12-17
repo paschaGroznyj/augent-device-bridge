@@ -139,6 +139,17 @@ app.innerHTML = `
             <span class="desc" id="prot-n"></span></span>${svg(ICON.chev, 'prot__chev')}</summary>
           <ul class="prot__l" id="prot-l"></ul>
         </details>
+        <div class="unl">
+          <div class="unl__h"><span class="pr__ic">${svg(ICON.key)}</span>
+            <div class="prot__t"><b>Открытые исключения</b>
+              <span class="desc" id="unl-d"></span></div></div>
+          <ul class="unl__l" id="unl-l"></ul>
+          <p class="err ws__err" id="unl-err" role="alert" hidden></p>
+          <div class="ws__btns unl__btns">
+            <button type="button" class="btn btn--sec" id="unl-dir">Открыть папку…</button>
+            <button type="button" class="btn btn--sec" id="unl-exe">Открыть программу…</button>
+          </div>
+        </div>
       </div>
       <p class="sec__note">Проверка путей не заменяет песочницу: программа, которую запустила команда, может выйти за рабочую папку. Для жёсткой границы запускайте клиент под отдельной учётной записью Windows.</p>
     </section>
@@ -310,14 +321,50 @@ function renderPerms(s: State) {
     : 'Агент может двигать мышь, нажимать, прокручивать, нажимать сочетания клавиш и\u00a0вводить текст. Двиньте мышь, чтобы остановить агента.'
       + (master && p.enabled && !can.sc ? ' Без снимков экрана агент действует вслепую.' : '');
 
-  const prot = e.protected || [];
-  $('prot-n').textContent = 'Системные папки, ключи и\u00a0пароли, профили браузеров: ' + prot.length + '\u00a0путей. Сюда не попадут ни команды, ни\u00a0файлы.';
+  const prot = e.protected || [], hard = new Set(e.hard || []), unl = e.unlocked || [];
+  const openSet = new Set(unl.map(norm));
+  const closed = prot.filter((x) => !openSet.has(norm(x))).length;
+  $('prot-n').textContent = 'Системные папки, ключи и\u00a0пароли, профили браузеров: ' + closed + '\u00a0' + plural(closed, 'путь', 'пути', 'путей')
+    + '. Сюда не\u00a0попадут ни команды, ни\u00a0файлы.' + (unl.length ? ' Вы открыли агенту: ' + unl.length + '.' : '');
   const ul = $('prot-l');
-  const sig = prot.join('\n');
+  const sig = [prot.join('\n'), unl.join('\n'), e.available].join('|');
   if (ul.dataset.sig !== sig) {
     ul.dataset.sig = sig;
-    ul.innerHTML = prot.map((x) => `<li title="${esc(x)}">${esc(x)}</li>`).join('');
+    ul.innerHTML = prot.map((x) => {
+      const isHard = hard.has(x), isOpen = openSet.has(norm(x));
+      const act = isHard ? `<span class="prot__fix" data-tip="Нельзя открыть: здесь настройки и сам клиент" aria-label="Нельзя открыть">${svg(ICON.lock)}</span>`
+        : `<button type="button" class="btn btn--ghost btn--sm prot__b" data-act="${isOpen ? 'lock' : 'unlock'}" data-p="${esc(x)}">${isOpen ? 'Закрыть' : 'Открыть'}</button>`;
+      const badge = isOpen ? '<span class="prot__ok">открыто</span>' : '';
+      return `<li class="${isOpen ? 'is-open' : ''}"><span class="prot__p" title="${esc(x)}">${esc(x)}</span>${badge}${act}</li>`;
+    }).join('');
   }
+  const own = unl.filter((x) => !prot.some((p) => norm(p) === norm(x)));
+  $('unl-d').textContent = own.length
+    ? 'Отдельные папки и программы внутри защищённых. Всё остальное вокруг них по-прежнему закрыто.'
+    : 'Можно открыть агенту не всю защищённую папку, а только нужную папку или программу внутри неё, например chrome.exe. Свои настройки клиент не\u00a0откроет.';
+  const ol = $('unl-l');
+  const osig = own.join('\n');
+  if (ol.dataset.sig !== osig) {
+    ol.dataset.sig = osig;
+    ol.innerHTML = own.map((x) => `<li><span class="prot__p" title="${esc(x)}">${esc(x)}</span>`
+      + `<button type="button" class="btn btn--ghost btn--sm prot__b" data-act="lock" data-p="${esc(x)}">Убрать</button></li>`).join('');
+  }
+  ol.hidden = !own.length;
+  $<HTMLButtonElement>('unl-dir').disabled = $<HTMLButtonElement>('unl-exe').disabled = !e.available;
+}
+
+// Сравнение путей как в Windows: без регистра и хвостового слэша.
+function norm(p: string) { return p.replace(/[\\/]+$/, '').toLowerCase(); }
+
+function plural(n: number, one: string, few: string, many: string) {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+}
+
+function showUnlErr(text: string) {
+  const el = $('unl-err');
+  el.innerHTML = text ? svg('<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>') + '<span>' + esc(text) + '</span>' : '';
+  el.hidden = !text;
 }
 
 function joinRu(items: string[]) {
@@ -410,6 +457,28 @@ async function boot() {
     tick();
   });
   $('ws-open').addEventListener('click', () => { api.open_folder(); });
+  for (const id of ['prot-l', 'unl-l']) {
+    $(id).addEventListener('click', async (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLButtonElement>('.prot__b');
+      if (!b || b.disabled) return;
+      ev.preventDefault();
+      const path = b.dataset.p!;
+      if (b.dataset.act === 'unlock') {
+        const r = await api.unlock_builtin(path);
+        showUnlErr(r.ok ? '' : r.error || 'Не удалось открыть.');
+      } else {
+        await api.lock_path(path); showUnlErr('');
+      }
+      tick();
+    });
+  }
+  for (const [id, kind] of [['unl-dir', 'folder'], ['unl-exe', 'file']] as const) {
+    $(id).addEventListener('click', async () => {
+      const r = await api.unlock_pick(kind);
+      showUnlErr(r.ok || r.cancelled ? '' : r.error || 'Не удалось открыть.');
+      tick();
+    });
+  }
   $('clr').addEventListener('click', async () => { await api.clear_log(); logEl.innerHTML = ''; });
 
   let inflight = false;

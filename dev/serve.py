@@ -131,7 +131,7 @@ def main():
     c = Controller(client_factory=FakeClient if a.fake else __import__('device_bridge.core', fromlist=['BridgeClient']).BridgeClient,
                    exec_config=cfg)
     picks = list(a.pick)
-    picker = (lambda cur: picks.pop(0) if picks else None) if a.fake else None
+    picker = (lambda cur, kind='folder': picks.pop(0) if picks else None) if a.fake else None
     ThreadingHTTPServer(('127.0.0.1', a.port), make_handler(Api(c, picker=picker))).serve_forever()
 
 

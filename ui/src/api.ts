@@ -13,6 +13,7 @@ export interface State {
     commands_scope: 'all' | 'workspace' | null;
     screen: boolean; screen_supported: boolean;
     workspace: string | null; shell: string | null; max_timeout: number | null; protected: string[];
+    hard: string[]; unlocked: string[];
   };
   pointer: { supported: boolean; enabled: boolean; active: boolean };
   log: LogEntry[];
@@ -31,6 +32,9 @@ interface PyApi {
   set_commands_scope(scope: string): Promise<{ ok: boolean }>;
   choose_folder(): Promise<{ ok: boolean; workspace?: string; error?: string; cancelled?: boolean }>;
   open_folder(): Promise<{ ok: boolean }>;
+  unlock_builtin(path: string): Promise<{ ok: boolean; path?: string; error?: string }>;
+  unlock_pick(kind: 'folder' | 'file'): Promise<{ ok: boolean; path?: string; error?: string; cancelled?: boolean }>;
+  lock_path(path: string): Promise<{ ok: boolean }>;
   clear_log(): Promise<{ ok: boolean }>;
 }
 declare global { interface Window { pywebview?: { api: PyApi } } }
