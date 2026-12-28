@@ -29,4 +29,14 @@ pip install -r requirements-dev.txt
 pyinstaller --noconfirm device-bridge.spec   # dist/DeviceBridge/DeviceBridge.exe
 ```
 
+## Релиз
+
+1. Поднять `__version__` в `device_bridge/version.py` и закоммитить в main.
+2. `git tag v<версия> && git push origin v<версия>` (тег должен совпадать с version.py, иначе сборка упадёт).
+3. Workflow `build-windows` соберёт exe и опубликует GitHub Release с `DeviceBridge-win64.zip`
+   и `DeviceBridge-win64.zip.sha256`. Имя файла постоянное, поэтому последняя версия всегда здесь:
+   https://github.com/paschaGroznyj/augent-device-bridge/releases/latest/download/DeviceBridge-win64.zip
+
+Ручной запуск workflow (без тега) только собирает artifact, релиз не создаёт.
+
 Протокол и политика команд: `docs-protocol.md`.
