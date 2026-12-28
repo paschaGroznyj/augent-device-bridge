@@ -111,6 +111,20 @@ class ProtocolError(Exception):
     pass
 
 
+def valid_accepts(value) -> bool:
+    """Optional hello fields the gateway understands, e.g. ["version"]."""
+    return (isinstance(value, list) and len(value) <= 16
+            and all(isinstance(v, str) and 1 <= len(v) <= 32 for v in value))
+
+
+def client_version() -> str:
+    if __package__:
+        from .version import __version__
+    else:
+        from version import __version__
+    return __version__
+
+
 class BridgeClient:
     def __init__(self, server_url: str, token: str, on_event=None, executor=None):
         self.url = normalize_url(server_url)
@@ -256,11 +270,16 @@ class BridgeClient:
                 if (kind != 'hello' or not valid_id(msg.get('session_id'))
                         or not valid_id(msg.get('device_id')) or msg.get('heartbeat_interval') != 5
                         or ('protocol' in msg and (type(msg['protocol']) is not int
-                                                  or msg['protocol'] != 1))):
+                                                  or msg['protocol'] != 1))
+                        or not valid_accepts(msg.get('accepts', []))):
                     raise ProtocolError()
                 session = msg['session_id']
-                self._send(ws, {'type': 'hello', 'protocol': 1,
-                                'capabilities': self.capabilities()})
+                reply = {'type': 'hello', 'protocol': 1, 'capabilities': self.capabilities()}
+                # Older gateways close 1008 on unknown hello keys: send the version
+                # only when the gateway lists it in "accepts".
+                if 'version' in msg.get('accepts', []):
+                    reply['version'] = client_version()
+                self._send(ws, reply)
                 self._live = (ws, session)
                 self._emit('status', 'online')
             elif kind == 'ping':
