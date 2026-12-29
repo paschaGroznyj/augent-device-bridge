@@ -42,6 +42,9 @@ python tools/release.py package --asset macos-arm64
 
 Windows: `dist/DeviceBridge/DeviceBridge.exe`; macOS: `dist/DeviceBridge.app`.
 Mac-архив создаётся через ditto, с сохранением symlink-структуры `.app`.
+Cocoa использует version-gated адаптер pywebview 5.4: API-closures и ответы Python
+исполняются без new Function/eval; production CSP не ослабляется. При обновлении
+pywebview адаптер нужно отдельно перепроверить.
 В CI проверяются тесты, запуск frozen-приложения, настоящий Python ↔ JS мост,
 архитектура Mach-O, Info.plist и целостность ad-hoc подписи. Self-test не подключается
 к серверу, не выполняет команды и использует отдельный временный конфиг.

@@ -3,7 +3,7 @@ import importlib.util
 import runpy
 import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import SimpleNamespace, ModuleType
 
 import pytest
 
@@ -21,6 +21,12 @@ def release_module():
 def test_native_spec(os_name, monkeypatch):
     monkeypatch.setattr(sys, 'platform', os_name)
     calls = {}
+    # Stub packaging hooks too: this is spec structure, not cross-compilation.
+    for name in ('PyInstaller', 'PyInstaller.utils', 'PyInstaller.utils.hooks'):
+        module = ModuleType(name)
+        if name.endswith('hooks'):
+            module.copy_metadata = lambda package: []
+        monkeypatch.setitem(sys.modules, name, module)
 
     def record(name):
         def create(*args, **kwargs):

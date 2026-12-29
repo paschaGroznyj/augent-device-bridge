@@ -3,6 +3,7 @@
 import runpy
 import sys
 from pathlib import Path
+from PyInstaller.utils.hooks import copy_metadata
 
 root = Path(SPECPATH)
 version = runpy.run_path(str(root / 'device_bridge' / 'version.py'))['__version__']
@@ -18,7 +19,7 @@ elif sys.platform == 'darwin':
                  'clr', 'clr_loader', 'pythonnet']
 
 a = Analysis([str(root / 'device_bridge' / '__main__.py')], pathex=[str(root)],
-             datas=[(str(root / 'device_bridge' / 'web'), 'web')],
+             datas=[(str(root / 'device_bridge' / 'web'), 'web')] + copy_metadata('pywebview'),
              hiddenimports=hidden, excludes=excluded)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='DeviceBridge', console=False,

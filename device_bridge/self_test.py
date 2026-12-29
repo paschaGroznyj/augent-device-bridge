@@ -14,6 +14,8 @@ from .version import __version__
 
 
 def main() -> int:
+    from .webview_compat import install
+    install()
     import webview
 
     report = Path(os.environ.get('DEVICE_BRIDGE_SELF_TEST_REPORT', 'self-test.json')).resolve()
