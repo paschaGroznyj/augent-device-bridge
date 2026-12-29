@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import threading
-import time
 from pathlib import Path
 
 from .app import Api, inline_html
@@ -38,44 +37,65 @@ def main() -> int:
         old = os.environ.get('DEVICE_BRIDGE_CONFIG')
         os.environ['DEVICE_BRIDGE_CONFIG'] = str(Path(tmp) / 'config.json')
         controller = Controller()
+        done = threading.Event()
+        received = {}
+
+        class SmokeApi(Api):
+            # This method exists only in --self-test, not the normal application.
+            def finish_self_test(self, data):
+                received['data'] = data
+                done.set()
+
         window = None
         try:
             window = webview.create_window('Device Bridge', html=inline_html(),
-                                           js_api=Api(controller), width=860, height=780,
+                                           js_api=SmokeApi(controller), width=860, height=780,
                                            hidden=True, background_color='#0d0d0d')
 
             def verify():
                 try:
-                    deadline = time.monotonic() + 35
-                    while time.monotonic() < deadline:
-                        dom = window.evaluate_js("({title: document.title, "
-                            "bridge: typeof window.pywebview?.api?.version === 'function', "
-                            "app: !!document.querySelector('#app')?.children.length})")
-                        if dom and dom.get('bridge') and dom.get('app'):
-                            break
-                        time.sleep(0.2)
-                    else:
-                        raise RuntimeError('Compiled UI or pywebview bridge did not initialise')
-                    done = threading.Event()
-                    result = {}
-
-                    def receive(data):
-                        result['data'] = data
-                        done.set()
-
-                    window.evaluate_js('Promise.all([window.pywebview.api.version(), '
-                        'window.pywebview.api.state(0)]).then(([version, state]) => '
-                        '({version, execAvailable: state.exec.available, execEnabled: state.exec.enabled, '
-                        'pointerSupported: state.pointer.supported}))', receive)
-                    if not done.wait(15):
-                        raise RuntimeError('Python API promise did not resolve')
-                    data = result['data']
+                    if not window.events.loaded.wait(20):
+                        raise RuntimeError('Native document did not load')
+                    # evaluate_js wraps code in eval(), which WKWebView rejects
+                    # under the production CSP. run_js executes a literal script;
+                    # the real JS -> Python API delivers the asynchronous result.
+                    window.run_js("""
+                        void (async () => {
+                            const deadline = Date.now() + 35000;
+                            while (Date.now() < deadline &&
+                                   !(window.pywebview?.api?.finish_self_test &&
+                                     document.querySelector('#app')?.children.length)) {
+                                await new Promise(resolve => setTimeout(resolve, 100));
+                            }
+                            try {
+                                if (!document.querySelector('#app')?.children.length)
+                                    throw new Error('Compiled UI did not initialise');
+                                const [version, state] = await Promise.all([
+                                    window.pywebview.api.version(), window.pywebview.api.state(0)
+                                ]);
+                                await window.pywebview.api.finish_self_test({
+                                    version, execAvailable: state.exec.available,
+                                    execEnabled: state.exec.enabled,
+                                    pointerSupported: state.pointer.supported,
+                                    title: document.title, uiLoaded: true
+                                });
+                            } catch (error) {
+                                if (window.pywebview?.api?.finish_self_test)
+                                    await window.pywebview.api.finish_self_test({error: String(error)});
+                            }
+                        })();
+                    """)
+                    if not done.wait(45):
+                        raise RuntimeError('Compiled UI or Python API promise did not resolve')
+                    data = received['data']
+                    if not isinstance(data, dict) or data.get('error'):
+                        raise RuntimeError(f'Native JS bridge failed: {data!r}')
                     if (data.get('version') != __version__ or data.get('execAvailable') is not True
                             or data.get('execEnabled') is not False):
                         raise RuntimeError(f'Unexpected real Python API response: {data!r}')
                     if sys.platform == 'darwin' and data.get('pointerSupported') is not False:
                         raise RuntimeError('macOS must not advertise the Windows-only input backend')
-                    save(ok=True, title=dom['title'], ui_loaded=True, js_bridge=True, **data)
+                    save(ok=True, ui_loaded=True, js_bridge=True, **data)
                 except Exception as exc:
                     save(ok=False, error=f'{type(exc).__name__}: {exc}')
                 finally:

@@ -63,3 +63,12 @@ def test_package_refuses_wrong_platform(monkeypatch):
     monkeypatch.setattr(sys, 'platform', 'linux')
     with pytest.raises(RuntimeError, match='needs darwin'):
         mod.package('macos-arm64')
+
+
+def test_smoke_keeps_production_csp_and_avoids_eval():
+    source = (ROOT / 'device_bridge/self_test.py').read_text()
+    assert 'window.evaluate_js(' not in source
+    assert 'window.run_js(' in source
+    assert 'window.pywebview.api.state(0)' in source
+    assert "data.get('execAvailable') is not True" in source
+    assert 'unsafe-eval' not in (ROOT / 'ui/index.html').read_text()
