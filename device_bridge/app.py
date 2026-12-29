@@ -99,6 +99,8 @@ class Api:
 
 
 def main():
+    from .webview_compat import install
+    install()
     import webview
 
     controller = Controller()
