@@ -116,4 +116,12 @@ def main() -> int:
                 os.environ['DEVICE_BRIDGE_CONFIG'] = old
     if not report.exists():
         save(ok=False, error='Native webview exited without completing self-test')
-    return 0 if outcome['ok'] else 1
+    code = 0 if outcome['ok'] else 1
+    if sys.platform == 'darwin':
+        # The Cocoa/WKWebView runtime keeps the process alive after the window is
+        # destroyed, so the frozen app would hang until the CI smoke timeout.
+        # The report is already on disk; skip the Cocoa teardown and exit now.
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(code)
+    return code

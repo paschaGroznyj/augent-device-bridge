@@ -18,7 +18,7 @@ jobs:
           - os: windows-latest
             python_arch: x64
             asset: win64
-          - os: macos-26
+          - os: macos-15
             python_arch: arm64
             asset: macos-arm64
           - os: macos-26-intel
