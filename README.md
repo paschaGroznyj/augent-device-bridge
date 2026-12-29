@@ -28,8 +28,8 @@ PyInstaller не делает cross-compile: Windows собирается на W
 | Платформа | Раннер GitHub | Архив |
 |---|---|---|
 | Windows x64 | windows-latest | DeviceBridge-win64.zip |
-| macOS Apple Silicon | macos-15 (arm64) | DeviceBridge-macos-arm64.zip |
-| macOS Intel | macos-15-intel (x64) | DeviceBridge-macos-x64.zip |
+| macOS Apple Silicon | macos-26 (arm64) | DeviceBridge-macos-arm64.zip |
+| macOS Intel | macos-26-intel (x64) | DeviceBridge-macos-x64.zip |
 
 ```bash
 (cd ui && npm ci && npm run build)
