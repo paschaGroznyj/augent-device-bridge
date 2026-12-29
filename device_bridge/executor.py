@@ -119,8 +119,29 @@ def default_blocked_paths(cfg_dir: Path) -> list[str]:
                 str(home / 'AppData' / 'Roaming' / 'Microsoft' / 'Protect'),
                 str(home / 'AppData' / 'Local' / 'Microsoft' / 'Credentials')] + common
     if sys.platform == 'darwin':
+        library = home / 'Library'
+        # Match the Windows policy: do not expose browser cookies/passwords,
+        # keychains or messenger sessions when file access is set to 'all'.
+        common += [str(library / 'Keychains'), str(library / 'Safari'),
+                   str(library / 'Containers' / 'com.apple.Safari'),
+                   str(library / 'Group Containers' / 'group.com.apple.Safari'),
+                   str(library / 'Application Support' / 'Google' / 'Chrome'),
+                   str(library / 'Application Support' / 'Microsoft Edge'),
+                   str(library / 'Application Support' / 'BraveSoftware'),
+                   str(library / 'Application Support' / 'Yandex'),
+                   str(library / 'Application Support' / 'Firefox'),
+                   str(library / 'Application Support' / 'Opera'),
+                   str(library / 'Application Support' / 'Telegram Desktop'),
+                   str(library / 'Containers' / 'ru.keepcoder.Telegram'),
+                   str(library / 'Group Containers' / '6N38VWS5BX.ru.keepcoder.Telegram')]
+        if getattr(sys, 'frozen', False):
+            # Also protect Frameworks/Resources if launched outside /Applications.
+            for parent in Path(sys.executable).resolve().parents:
+                if parent.suffix.lower() == '.app':
+                    common.append(str(parent))
+                    break
         return ['/System', '/Library', '/bin', '/sbin', '/usr', '/etc', '/private/etc',
-                '/private/var/db', '/Applications', str(home / 'Library' / 'Keychains')] + common
+                '/private/var/db', '/Applications'] + common
     return ['/bin', '/sbin', '/boot', '/dev', '/etc', '/lib', '/lib32', '/lib64', '/proc',
             '/root', '/sys', '/usr', '/var/lib', '/snap'] + common
 
@@ -304,6 +325,18 @@ def is_inside(child: Path, parent: Path) -> bool:
     return c.startswith(p.rstrip(sep) + sep)
 
 
+def _inside_protected(child: Path, parent: Path) -> bool:
+    if sys.platform != 'darwin':
+        return is_inside(child, parent)
+    # macOS commonly uses case-insensitive APFS, and can store Unicode names
+    # decomposed. Be conservative for protected paths on either volume type;
+    # do not case-fold the workspace boundary (that would broaden access).
+    import unicodedata
+    c = unicodedata.normalize('NFD', _norm(child)).casefold()
+    p = unicodedata.normalize('NFD', _norm(parent)).casefold()
+    return c == p or c.startswith(p.rstrip('/') + '/')
+
+
 # A path token starts a word (start of text or after a shell delimiter), so
 # `sub/a.txt` is not read as the absolute path `/a.txt`.
 _PATH_TOKEN = re.compile(
@@ -386,7 +419,7 @@ def _referenced_paths(command: str, cwd: Path):
 def referenced_blocked_path(command: str, cwd: Path, blocked: list[Path]) -> Path | None:
     for _, real in _referenced_paths(command, cwd):
         for b in blocked:
-            if is_inside(real, b):
+            if _inside_protected(real, b):
                 return b
     return None
 
@@ -516,7 +549,7 @@ class Executor:
         def allowed(path):
             if scope == 'workspace' and not is_inside(path, workspace):
                 raise PolicyError('Path is outside the workspace folder')
-            if any(is_inside(path, b) for b in cfg.blocked):
+            if any(_inside_protected(path, b) for b in cfg.blocked):
                 raise PolicyError('Path is inside a protected folder')
             return path
         allowed(workspace)

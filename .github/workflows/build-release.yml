@@ -1,0 +1,96 @@
+name: build-release
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.asset }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python_arch: x64
+            asset: win64
+          - os: macos-15
+            python_arch: arm64
+            asset: macos-arm64
+          - os: macos-15-intel
+            python_arch: x64
+            asset: macos-x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '20' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.python_arch }}
+      - name: Tag matches version.py
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: python tools/release.py check-version --tag "$GITHUB_REF_NAME"
+      - name: UI
+        working-directory: ui
+        run: npm ci && npm run build
+      - name: Python deps
+        run: python -m pip install -r requirements-dev.txt
+      - name: Tests
+        run: python -m pytest -q tests
+      - name: Freeze application
+        run: python -m PyInstaller --noconfirm --clean device-bridge.spec
+      - name: Launch frozen application and check native JS bridge
+        run: python tools/release.py smoke --report self-test.json
+      - name: Package and SHA256
+        run: python tools/release.py package --asset '${{ matrix.asset }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DeviceBridge-${{ matrix.asset }}
+          path: |
+            DeviceBridge-${{ matrix.asset }}.zip
+            DeviceBridge-${{ matrix.asset }}.zip.sha256
+          if-no-files-found: error
+      - name: Upload smoke-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-test-${{ matrix.asset }}
+          path: self-test.json
+          if-no-files-found: ignore
+
+  release:
+    # Publish only after all three builds pass. Stable file names are suitable
+    # for /releases/latest/download and re-runs replace only the same assets.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: DeviceBridge-*
+          merge-multiple: true
+          path: release-assets
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        working-directory: release-assets
+        run: |
+          set -euo pipefail
+          sha256sum -c ./*.zip.sha256
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" ./*.zip ./*.zip.sha256 --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" ./*.zip ./*.zip.sha256 \
+              --repo "$GITHUB_REPOSITORY" --title "Device Bridge $TAG" --generate-notes --verify-tag
+          fi
