@@ -65,12 +65,13 @@ def main() -> int:
 
                     window.evaluate_js('Promise.all([window.pywebview.api.version(), '
                         'window.pywebview.api.state(0)]).then(([version, state]) => '
-                        '({version, execEnabled: state.exec.enabled, '
+                        '({version, execAvailable: state.exec.available, execEnabled: state.exec.enabled, '
                         'pointerSupported: state.pointer.supported}))', receive)
                     if not done.wait(15):
                         raise RuntimeError('Python API promise did not resolve')
                     data = result['data']
-                    if data.get('version') != __version__ or data.get('execEnabled') is not False:
+                    if (data.get('version') != __version__ or data.get('execAvailable') is not True
+                            or data.get('execEnabled') is not False):
                         raise RuntimeError(f'Unexpected real Python API response: {data!r}')
                     if sys.platform == 'darwin' and data.get('pointerSupported') is not False:
                         raise RuntimeError('macOS must not advertise the Windows-only input backend')
